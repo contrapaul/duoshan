@@ -11,6 +11,7 @@
  * Needs playwright-core (set PLAYWRIGHT_CORE to its folder if it is not
  * under ~/.pi/agent/npm/node_modules).
  */
+/* global window */ // used inside page.evaluate callbacks, which run in the browser
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
