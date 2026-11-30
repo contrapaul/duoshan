@@ -12,6 +12,7 @@ import type { GameState, PlayerInput } from '../sim/types';
 import { GameView, snapPositions, type Snap } from '../render/view';
 import type { Quality } from '../render/scene';
 import { applySnapshot } from '../net/snapshot';
+import { predictBall, predictLocal } from '../net/predict';
 import { playEvents, unlockAudio } from './audio';
 import { Hud } from './hud';
 import { LocalInput } from './input';
@@ -265,8 +266,15 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
           // Cosmetic physics (ragdolls, trails) run locally; the referee owns game time.
           view.stepPhysics(dt * state.timeScale, state);
           state.time += dt * state.timeScale;
+          session?.sendInput(); // one input per frame (~60 Hz, slice 2c C4)
           const alpha = Math.min(1, (now - lastSnapAt) / (1000 / 30));
-          view.render(state, prev ?? snapPositions(state), alpha, dt * state.timeScale, { yaw: input!.yaw, pitch: input!.pitch });
+          // Slice 2c C1 and C3: draw our own player and live balls ahead of the last snapshot.
+          const since = ((now - lastSnapAt) / 1000) * state.timeScale;
+          const pred = {
+            local: predictLocal(state.players[myId]!, input!.sample(), since),
+            balls: state.balls.map((b) => predictBall(b, since)),
+          };
+          view.render(state, prev ?? snapPositions(state), alpha, dt * state.timeScale, { yaw: input!.yaw, pitch: input!.pitch }, pred);
           document.body.classList.toggle('slowmo', state.timeScale < 0.95);
           h!.update(state, dt, 'online', view.thirdPerson);
           if (state.phase !== lastPhase) { lastPhase = state.phase; }

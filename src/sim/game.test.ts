@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { aimAt, createBrain, botInputs, type BotBrain } from '../bots/bot';
 import { createGame, eyePos, step } from './game';
 import { v3 } from './math';
+import { HANDLING } from './tuning';
 import { NO_INPUT, type GameState, type PlayerInput, type SimEvent } from './types';
 
 function idle(state: GameState): PlayerInput[] {
@@ -82,6 +83,25 @@ describe('ball handling', () => {
     expect(ev.some((e) => e.t === 'catch')).toBe(true);
     expect(s.players[1]!.held).toBeGreaterThanOrEqual(0);
     expect(s.players[0]!.life).toBe('out');
+  });
+
+  it('the catch rewind (slice 2c C2) widens the timing that catches, and 0 turns it off', () => {
+    const catchingTicks = (rewind: number): number[] => {
+      const saved = HANDLING.catchRewindTicks;
+      HANDLING.catchRewindTicks = rewind;
+      const out: number[] = [];
+      try {
+        for (let t = 72; t < 110; t++) {
+          const s = setupThrow();
+          if (throwAt(s, t).some((e) => e.t === 'catch')) out.push(t);
+        }
+      } finally { HANDLING.catchRewindTicks = saved; }
+      return out;
+    };
+    const without = catchingTicks(0);
+    const withRewind = catchingTicks(12);
+    for (const t of without) expect(withRewind).toContain(t); // never harder
+    expect(withRewind.length).toBeGreaterThan(without.length);
   });
 
   it('a catch pressed far too early whiffs and the ball hits', () => {
