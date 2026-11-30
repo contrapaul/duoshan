@@ -17,11 +17,13 @@ import { playEvents, unlockAudio } from './audio';
 import { Hud } from './hud';
 import { LocalInput } from './input';
 import { OnlineSession, type WelcomeMsg } from './online';
+import { hideEndScreen, showEndScreen } from './endscreen';
+import { ACTIONS, ACTION_LABELS, DEFAULT_BINDINGS, formatKey, loadBindings, saveBindings, type Action } from './keys';
 
 const LOCAL = 0;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-interface Settings { arena: string; teamSize: number; difficulty: Difficulty; quality: Quality; balls: string; slowmo: string; sensitivity: number }
+interface Settings { arena: string; teamSize: number; difficulty: Difficulty; quality: Quality; balls: string; slowmo: string; sensitivity: number; fov: number }
 
 /** Put the last-used settings back into the menu. Only on page load, never on Play. */
 function restoreSettings(): void {
@@ -32,6 +34,46 @@ function restoreSettings(): void {
     // Ignore saved values the menu no longer offers (e.g. a removed option).
     if (el && (!(el instanceof HTMLSelectElement) || [...el.options].some((o) => o.value === String(v)))) el.value = String(v);
   }
+  const fovEl = document.getElementById('opt-fov') as HTMLInputElement | null;
+  if (fovEl) {
+    const fov = Number(saved.fov);
+    if (saved.fov !== undefined && !Number.isNaN(fov)) fovEl.value = String(Math.min(100, Math.max(60, fov)));
+    $('fov-val').textContent = `${fovEl.value}°`;
+  }
+}
+
+/** Render the key bindings list in the menu. Rebuilt whenever bindings change. */
+function buildKeybinds(): void {
+  const wrap = $('keybinds');
+  const bindings = loadBindings();
+  wrap.innerHTML = '<h3>Key bindings</h3>' + ACTIONS.map((a) =>
+    `<div class="krow"><span>${ACTION_LABELS[a]}</span><span class="key" id="key-${a}">${formatKey(bindings[a])}</span><button data-action="${a}">Change</button></div>`,
+  ).join('') + '<div class="regrow"><button id="reset-keys" class="secondary">Reset keys</button></div>';
+  wrap.querySelectorAll<HTMLButtonElement>('button[data-action]').forEach((btn) => {
+    btn.addEventListener('click', () => waitForKey(btn.dataset.action as Action, btn));
+  });
+  $<HTMLButtonElement>('reset-keys').onclick = () => {
+    saveBindings({ ...DEFAULT_BINDINGS });
+    if (input) input.bindings = loadBindings();
+    buildKeybinds();
+  };
+}
+
+/** Wait for the next key press to rebind one action. Esc cancels. */
+function waitForKey(action: Action, btn: HTMLButtonElement): void {
+  btn.textContent = 'Press a key...';
+  const onKey = (e: KeyboardEvent) => {
+    e.preventDefault();
+    window.removeEventListener('keydown', onKey, true);
+    if (e.code === 'Escape') { buildKeybinds(); return; }
+    const bindings = loadBindings();
+    bindings[action] = e.code;
+    // Keep other actions on distinct keys if they were freed up.
+    saveBindings(bindings);
+    if (input) input.bindings = loadBindings();
+    buildKeybinds();
+  };
+  window.addEventListener('keydown', onKey, true);
 }
 
 /** What the menu shows right now. */
@@ -45,6 +87,7 @@ function readSettings(): Settings {
     balls: get('opt-balls').value,
     slowmo: get('opt-slowmo').value,
     sensitivity: Number(get('opt-sensitivity').value),
+    fov: Number(get('opt-fov').value),
   };
 }
 
@@ -65,7 +108,10 @@ const ROOM_RE = /^[A-HJ-NP-Z2-9]{5}$/;
 
 async function start(): Promise<void> {
   const s = readSettings();
-  try { localStorage.setItem('duoshan.settings', JSON.stringify(s)); } catch { /* ignore */ }
+  try {
+    const prev = JSON.parse(localStorage.getItem('duoshan.settings') ?? '{}') as Record<string, unknown>;
+    localStorage.setItem('duoshan.settings', JSON.stringify({ ...prev, ...s }));
+  } catch { /* ignore */ }
   running?.stop();
   unlockAudio();
   $('menu').classList.add('hidden');
@@ -80,7 +126,9 @@ async function start(): Promise<void> {
   $('room-share').classList.add('hidden');
   const canvas = $<HTMLCanvasElement>('game');
   const view = await GameView.create(canvas, state, LOCAL, s.quality);
+  view.setFov(s.fov);
   input ??= new LocalInput(canvas);
+  input.bindings = loadBindings();
   input.sensitivity = s.sensitivity / 1000;
   input.yaw = state.players[LOCAL]!.yaw;
   hud = new Hud(LOCAL);
@@ -95,6 +143,8 @@ async function start(): Promise<void> {
   let paused = false;
   input.onPauseChange = (p) => {
     paused = p;
+    // The end-of-match screen owns the overlay while it is up.
+    if (!$('endscreen').classList.contains('hidden')) return;
     $('pause').classList.toggle('hidden', !p);
   };
   canvas.onclick = () => { if (!input?.locked) input?.lock(); };
@@ -131,6 +181,11 @@ async function start(): Promise<void> {
         view.stepPhysics(state.dt, state);
         h.onEvents(state, events);
         playEvents(events, LOCAL, state.timeScale);
+        for (const e of events) {
+          if (e.t === 'match_end') {
+            showEndScreen({ state, local: LOCAL, online: false, matchEnd: { winner: e.winner, reason: e.reason }, onPlayAgain: () => void start(), onMenu: quitToMenu });
+          }
+        }
         // Knocked out: once the kill camera ends you're in the bleachers, so face the court.
         if (events.some((e) => e.t === 'ko' && e.player === LOCAL)) {
           input!.yaw = view.seatYaw(state, LOCAL);
@@ -179,7 +234,10 @@ async function start(): Promise<void> {
  */
 async function startOnline(mode: 'create' | 'join'): Promise<void> {
   const s = readSettings();
-  try { localStorage.setItem('duoshan.settings', JSON.stringify(s)); } catch { /* ignore */ }
+  try {
+    const prev = JSON.parse(localStorage.getItem('duoshan.settings') ?? '{}') as Record<string, unknown>;
+    localStorage.setItem('duoshan.settings', JSON.stringify({ ...prev, ...s }));
+  } catch { /* ignore */ }
   const status = (text: string) => { $('online-status').textContent = text; };
   let code = mode === 'join' ? $<HTMLInputElement>('join-code').value.trim().toUpperCase() : '';
   if (mode === 'join' && !ROOM_RE.test(code)) { status('Room codes are 5 letters/digits (no O, I, 1, 0).'); return; }
@@ -234,9 +292,11 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
         const canvas = $<HTMLCanvasElement>('game');
         const v = await GameView.create(canvas, st, myId, s.quality);
         if (session?.closed || !state) return; // left while loading
+        v.setFov(s.fov);
         view = v;
         clearTimeout(welcomeTimer);
         input ??= new LocalInput(canvas);
+        input.bindings = loadBindings();
         input.sensitivity = s.sensitivity / 1000;
         input.yaw = st.players[myId]!.yaw;
         h = new Hud(myId);
@@ -252,7 +312,10 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
         onResize();
         window.addEventListener('resize', onResize);
         input.onToggleView = () => { v.thirdPerson = !v.thirdPerson; };
-        input.onPauseChange = (p) => $('pause').classList.toggle('hidden', !p);
+        input.onPauseChange = (p) => {
+          if (!$('endscreen').classList.contains('hidden')) return;
+          $('pause').classList.toggle('hidden', !p);
+        };
         canvas.onclick = () => { if (!input?.locked) input?.lock(); };
         $('resume').onclick = () => input?.lock();
         input.lock();
@@ -291,6 +354,11 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
     },
     onEvents: (events) => {
       if (!state || !view || !h) return;
+      for (const e of events) {
+        if (e.t === 'match_end') {
+          showEndScreen({ state: state as GameState, local: myId, online: true, matchEnd: { winner: e.winner, reason: e.reason }, onPlayAgain: () => {}, onMenu: quitToMenu });
+        }
+      }
       view.onEvents(state, events);
       h.onEvents(state, events);
       playEvents(events, myId, state.timeScale);
@@ -323,6 +391,15 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
   session.connect();
 }
 
+function quitToMenu(): void {
+  hideEndScreen();
+  running?.stop();
+  running = undefined;
+  session?.close();
+  session = undefined;
+  showMenu();
+}
+
 function showMenu(): void {
   document.exitPointerLock();
   $('pause').classList.add('hidden');
@@ -330,12 +407,15 @@ function showMenu(): void {
   $('menu').classList.remove('hidden');
 }
 
+const fovInput = document.getElementById('opt-fov') as HTMLInputElement;
+fovInput.addEventListener('input', () => { $('fov-val').textContent = `${fovInput.value}°`; });
 restoreSettings();
+buildKeybinds();
 $('play').onclick = () => void start();
 $('online-create').onclick = () => void startOnline('create');
 $('online-join').onclick = () => void startOnline('join');
 $('join-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') void startOnline('join'); });
-$('quit').onclick = () => { running?.stop(); running = undefined; session?.close(); session = undefined; showMenu(); };
+$('quit').onclick = () => { quitToMenu(); };
 // Share link: /r/CODE opens the menu with the code ready to join.
 const shareMatch = /^\/r\/([A-HJ-NP-Z2-9]{5})/.exec(location.pathname);
 if (shareMatch) {
@@ -343,11 +423,12 @@ if (shareMatch) {
   history.replaceState(null, '', '/');
   void startOnline('join');
 }
+const sbKey = () => input?.bindings?.scoreboard ?? 'Tab';
 window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyH') $('help').classList.toggle('hidden');
   // Hold Tab for the scoreboard (§4.9).
-  if (e.code === 'Tab' && hud) { e.preventDefault(); hud.showScoreboard = true; }
+  if (e.code === sbKey() && hud) { e.preventDefault(); hud.showScoreboard = true; }
 });
 window.addEventListener('keyup', (e) => {
-  if (e.code === 'Tab' && hud) hud.showScoreboard = false;
+  if (e.code === sbKey() && hud) hud.showScoreboard = false;
 });

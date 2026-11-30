@@ -44,6 +44,8 @@
           <option value="low">Low</option>
         </select></label>
         <label>Mouse sensitivity <input id="opt-sensitivity" type="range" min="0.8" max="5" step="0.1" value="2.2" /></label>
+        <label>Field of view <input id="opt-fov" type="range" min="60" max="100" step="1" value="80" /> <span id="fov-val">80°</span></label>
+        <div id="keybinds" class="keys"></div>
         <label>Name <input id="opt-name" type="text" maxlength="20" placeholder="random if empty" /></label>
       </div>
       <button id="play">PLAY (offline vs bots)</button>
@@ -77,7 +79,19 @@
     </div>
   </div>
 
+  <div id="endscreen" class="overlay hidden">
+    <div class="panel endpanel">
+      <h1 id="end-title">Match over</h1>
+      <p id="end-reason" class="sub"></p>
+      <p id="end-score" class="end-score"></p>
+      <div id="end-table"></div>
+      <button id="play-again">PLAY AGAIN</button>
+      <button id="end-menu" class="secondary">MENU</button>
+    </div>
+  </div>
+
   <div id="hud" class="hidden">
+    <div id="clock"></div>
     <div id="score"></div>
     <div id="status"></div>
     <div id="coins"></div>

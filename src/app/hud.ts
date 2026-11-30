@@ -94,6 +94,12 @@ export class Hud {
   update(state: GameState, dt: number, perf: string, thirdPerson: boolean): void {
     const me = state.players[this.local]!;
     const myTeam = me.team;
+    // Match clock at top centre, with OVERTIME / SUDDEN DEATH under it (§5.1).
+    const clock = $('clock');
+    const total = Math.max(0, Math.ceil(state.matchClock));
+    clock.innerHTML = `<span class="time">${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}</span>`
+      + (state.suddenDeath ? '<small class="sd">SUDDEN DEATH</small>' : state.roundT >= 150 ? '<small>OVERTIME</small>' : '');
+    clock.classList.toggle('sd', state.suddenDeath);
     $('score').innerHTML = `<span class="mate">YOUR TEAM ${state.score[myTeam]}</span> — <span class="foe">${state.score[1 - myTeam]} OPPONENTS</span><small>Round ${state.round} · first to 4</small>`;
     const dots = (team: 0 | 1) => state.players.filter((p) => p.team === team)
       .map((p) => `<span class="dot ${p.life === 'out' && p.reviveT <= 0 ? 'out' : ''}"></span>`).join('');
