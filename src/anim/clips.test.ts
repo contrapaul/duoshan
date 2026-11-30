@@ -25,10 +25,13 @@ describe('computePose acceptance', () => {
 
     // Release: arm swings forward.
     const st2 = newAnimState();
-    st2.throwT = 0.25;
-    let whip: ReturnType<typeof computePose> | null = null;
-    for (let i = 0; i < 6; i++) whip = computePose(st2, { ...IDLE, holding: false });
-    expect(whip!.rot.upperArmR[2]).toBeGreaterThan(1.5);
+    st2.throwT = 0.45;
+    let maxArm = -99;
+    for (let i = 0; i < 5; i++) {
+      const whip = computePose(st2, { ...IDLE, holding: false });
+      maxArm = Math.max(maxArm, whip.rot.upperArmR[2]);
+    }
+    expect(maxArm).toBeGreaterThan(1.1);
   });
 
   it('run is periodic and symmetric (left mirrors right half a cycle later)', () => {
@@ -103,5 +106,65 @@ describe('computePose acceptance', () => {
     const p = computePose(st, { ...IDLE, crouching: true, dt: 1 / 60 });
     expect(st.crouch).toBeLessThan(0.3);
     expect(p.rot.upperArmR[2]).toBeCloseTo(0, 1);
+  });
+});
+
+import * as THREE from 'three';
+import { partSpecs } from './skeleton';
+
+/** Where a world point lands under a pose, mirroring src/render/character.ts's applyPose. */
+function worldPoint(pose: ReturnType<typeof computePose>, partName: string, body: 'masc' | 'fem' = 'masc'): THREE.Vector3 {
+  const root = Object.fromEntries(partSpecs(body).map((s) => [s.name, new THREE.Object3D()])) as Record<string, THREE.Object3D>;
+  for (const s of partSpecs(body)) {
+    const o = root[s.name]!;
+    const r = pose.rot[s.name as keyof typeof pose.rot];
+    o.rotation.set(r[0], r[1], r[2], 'XYZ');
+    if (s.parent === null) {
+      o.position.set(pose.pelvisX, pose.pelvisY, pose.pelvisZ);
+    } else {
+      o.position.set(s.pivot[0], s.pivot[1], s.pivot[2]);
+    }
+  }
+  // Re-link with correct parent order.
+  for (const s of partSpecs(body)) {
+    const o = root[s.name]!;
+    const parent = s.parent ? root[s.parent]! : null;
+    if (parent) parent.add(o);
+    else o.position.set(pose.pelvisX, pose.pelvisY, pose.pelvisZ);
+  }
+  const head = root.head!;
+  const hand = root.handR!;
+  root.pelvis!.updateMatrixWorld(true);
+  const headY = head.getWorldPosition(new THREE.Vector3()).y;
+  const handY = hand.getWorldPosition(new THREE.Vector3()).y;
+  void headY; void handY;
+  return hand.getWorldPosition(new THREE.Vector3());
+}
+
+function headPivotY(pose: ReturnType<typeof computePose>, body: 'masc' | 'fem' = 'masc'): number {
+  const root = Object.fromEntries(partSpecs(body).map((s) => [s.name, new THREE.Object3D()])) as Record<string, THREE.Object3D>;
+  for (const s of partSpecs(body)) {
+    const o = root[s.name]!;
+    const r = pose.rot[s.name as keyof typeof pose.rot];
+    o.rotation.set(r[0], r[1], r[2], 'XYZ');
+    if (!s.parent) o.position.set(pose.pelvisX, pose.pelvisY, pose.pelvisZ);
+    else o.position.set(s.pivot[0], s.pivot[1], s.pivot[2]);
+  }
+  for (const s of partSpecs(body)) {
+    const o = root[s.name]!;
+    const parent = s.parent ? root[s.parent]! : null;
+    if (parent) parent.add(o);
+  }
+  root.pelvis!.updateMatrixWorld(true);
+  return root.head!.getWorldPosition(new THREE.Vector3()).y;
+}
+
+describe('full wind-up geometry', () => {
+  it('the right hand is higher than the head pivot', () => {
+    const st = newAnimState();
+    const pose = computePose(st, { ...IDLE, holding: true, action: 'aim', actionT: 0.5, windup: 0.5 });
+    const handY = worldPoint(pose, 'handR').y;
+    const headY = headPivotY(pose);
+    expect(handY).toBeGreaterThan(headY);
   });
 });

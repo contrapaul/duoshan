@@ -3,9 +3,13 @@
  * no Math.random, no clock. Smooths through st.lean and st.crouch so poses
  * ease over about 0.1 s instead of snapping. The release whip is the one
  * part that snaps: it is deliberately fast (0.08 s).
+ *
+ * Run cycle: thigh swing follows the stride, shin folds under the knee
+ * while the leg swings through, the stance leg extends back, and the
+ * pelvis rises between foot contacts. Arms pump with the opposite leg.
  */
 import type { AnimInput, AnimState, HandPose, Pose } from './pose';
-import { restPose, THROW_ANIM_S } from './pose';
+import { THROW_ANIM_S, restPose } from './pose';
 
 const SMOOTH = 7; // ~0.1 s easing at 60 fps
 
@@ -20,7 +24,6 @@ export function computePose(st: AnimState, p: AnimInput): Pose {
   st.catchT = Math.max(0, st.catchT - p.dt);
 
   const k = Math.min(1, p.speed / 5.5);
-  const stride = p.sprinting ? 1.05 : 0.72;
   const ph = st.walkPhase;
   const s = Math.sin(ph);
   const c = Math.cos(ph);
@@ -32,36 +35,36 @@ export function computePose(st: AnimState, p: AnimInput): Pose {
   if (p.action === 'block') crouchT = Math.max(crouchT, 0.3);
   st.crouch = mix(st.crouch, crouchT, Math.min(1, p.dt * SMOOTH));
 
-  let leanT = p.sprinting ? -0.34 : -0.07 * k;
+  let leanT = p.sprinting ? -0.3 : -0.12 * k;
   if (p.crouching && !p.sliding) leanT = -0.38;
   if (p.sitting) leanT = -0.1;
   if (p.sliding) leanT = 0.85;
   st.lean = mix(st.lean, leanT, Math.min(1, p.dt * SMOOTH));
 
-  // Base run cycle.
-  let pelvisY = (p.sprinting ? 0.88 : 0.95) - st.crouch * 0.33;
-  let bob = 0;
-  if (k > 0.05 && !p.sliding && !p.sitting) bob = Math.abs(s) * (p.sprinting ? 0.055 : 0.035) * k;
-  pelvisY += bob;
-
-  let thighR = s * stride * k;
-  let thighL = -s * stride * k;
-  let shinR = -Math.max(0, -c) * 1.0 * k - 0.06;
-  let shinL = -Math.max(0, c) * 1.0 * k - 0.06;
-  let armR = -s * 0.55 * k;
-  let armL = s * 0.55 * k;
-  let foreR = 0.3 + 0.35 * k;
-  let foreL = 0.3 + 0.35 * k;
-  let torsoYaw = s * 0.14 * k;
-  const pelvisYaw = -s * 0.1 * k;
+  // Run cycle.
+  const swingAmp = p.sprinting ? 1.15 : 0.9;
+  const stanceAmp = p.sprinting ? 0.55 : 0.45;
+  const pump = p.sprinting ? 1.0 : 0.7;
+  const thighSwing = (w: number) => (w > 0 ? w * swingAmp : -w * stanceAmp) * k;
+  let thighR = thighSwing(s);
+  let thighL = thighSwing(-s);
+  const kneeFold = p.sprinting ? 1.2 : 1.4;
+  let shinR = (s > 0 ? -kneeFold * Math.min(1, s) : -0.2 * (-s) * k) - 0.05;
+  let shinL = (s < 0 ? -kneeFold * Math.min(1, -s) : -0.2 * s * k) - 0.05;
+  let armR = -s * pump * k;
+  let armL = s * pump * k;
+  let foreR = mix(0.15, 1.4, Math.min(1, k * 1.2));
+  let foreL = foreR;
+  let torsoYaw = s * 0.12 * k;
+  const pelvisYaw = -s * 0.08 * k;
+  let pelvisX = 0;
   let pelvisZ = 0;
   let torsoTiltX = 0;
-  
+  let bob = Math.abs(s) * (p.sprinting ? 0.06 : 0.045) * k;
+  let pelvisY = (p.sprinting ? 0.9 : 0.95) - st.crouch * 0.33 + bob;
+
   if (p.sprinting && k > 0.05) {
-    foreR = 0.55 + 0.35 * s;
-    foreL = 0.55 - 0.35 * s;
-    armR = -s * 0.85 * k;
-    armL = s * 0.85 * k;
+    foreR = 1.5; foreL = 1.5;
   }
 
   // Strafing: side-step instead of a forward run.
@@ -74,6 +77,7 @@ export function computePose(st: AnimState, p: AnimInput): Pose {
     pelvisZ = strafe * 0.22;
     torsoTiltX = -strafe * 0.28;
     torsoYaw = s * 0.1 * k;
+    bob = Math.abs(s) * 0.035 * k;
   }
 
   if (p.sliding) {
@@ -125,6 +129,9 @@ export function computePose(st: AnimState, p: AnimInput): Pose {
   let handL: HandPose = 'relaxed';
   let armTiltX = 0;
   let armLTiltX = 0;
+  if (k < 0.05 && p.action === 'none' && st.throwT <= 0) {
+    armTiltX = -0.08; armLTiltX = 0.08; // arms out a touch at rest
+  }
 
   if (p.holding && st.throwT <= 0 && p.action !== 'aim' && p.action !== 'block' && p.action !== 'catch') {
     armR = 0.85; foreR = 0.9;
@@ -159,34 +166,53 @@ export function computePose(st: AnimState, p: AnimInput): Pose {
   if (p.action === 'aim') {
     const w = Math.min(1, p.actionT / Math.max(0.05, p.windup));
     const heavy = p.windup > 0.5;
-    armR = mix(armR, -2.4, w);
-    foreR = mix(foreR, 1.6, w);
-    armL = mix(armL, 1.35, w); foreL = mix(foreL, 0.25, w);
-    handL = 'open';
-    handR = 'grip';
+    // Older swing, older - but tune to the lead's targets (direct from the brief).
+    armR = mix(armR, -2.5, w);
+    armTiltX = mix(armTiltX, -0.35, w);
+    foreR = mix(foreR, 1.25, w);
+    armL = mix(armL, 1.45, w); foreL = mix(foreL, 0.2, w);
+    handL = 'open'; handR = 'grip';
     torsoYaw = mix(torsoYaw, -0.6, w);
     st.lean = mix(st.lean, 0.22 + (heavy ? 0.12 : 0), Math.min(1, p.dt * SMOOTH));
     pelvisY -= 0.05 * w;
+    pelvisX = mix(pelvisX, -0.08, w);
+    thighL = mix(thighL, 0.35, w); shinL = mix(shinL, -0.15, w);
+    thighR = mix(thighR, -0.2, w); shinR = mix(shinR, -0.45, w);
   }
 
   if (st.throwT > 0) {
-    const t = 1 - st.throwT / THROW_ANIM_S; // 0 at release
-    if (t < 0.32) {
-      // Whip: hips to shoulder to elbow over 0.08 s.
-      const w = t / 0.32;
-      armR = mix(-2.4, 2.5, w);
-      foreR = mix(1.6, 0.15, w);
-      torsoYaw = mix(-0.6, 0.5, w);
-      st.lean = mix(st.lean, 0.1 - 0.45 * w, Math.min(1, p.dt * SMOOTH));
+    const t = 1 - st.throwT / THROW_ANIM_S; // 0 at release, 1 at idle
+    if (t < 0.18) {
+      // Whip: torso y -0.6 to +0.6, lean to -0.45, arm -1.9 through +1.2.
+      const w = t / 0.18;
+      torsoYaw = mix(-0.6, 0.6, w);
+      st.lean = mix(st.lean, mix(0.22, -0.45, w), Math.min(1, p.dt * SMOOTH));
+      armR = mix(-2.5, 1.2, w);
+      foreR = mix(1.25, 0.1, w);
+      handR = 'relaxed';
+    } else if (t < 0.6) {
+      // Follow-through: arm across the body, weight onto the front leg.
+      const f = Math.min(1, (t - 0.18) / 0.12);
+      armTiltX = mix(-0.35, 0.5, f);
+      armR = mix(1.2, 0.4, f);
+      foreR = mix(0.1, 0.5, f);
+      torsoYaw = mix(0.6, 0, f);
+      st.lean = mix(st.lean, -0.45, Math.min(1, p.dt * SMOOTH));
+      pelvisX = mix(pelvisX, 0.1, f);
+      thighL = mix(thighL, 0.3, f); shinL = mix(shinL, -0.25, f);
+      thighR = mix(thighR, -0.5, f); shinR = mix(shinR, -1.2, f);
       handR = 'relaxed';
     } else {
-      // Follow-through: arm across the body, torso bowed, then ease back.
-      const f = (t - 0.32) / 0.68;
-      armR = mix(2.5, 0.7, f);
-      foreR = mix(0.15, 0.9, f);
-      torsoYaw = mix(0.5, 0, f);
-      st.lean = mix(st.lean, -0.25 * Math.sin(f * Math.PI), Math.min(1, p.dt * SMOOTH));
-      armTiltX = 0.15 * f;
+      // Settle back to idle by t = 1.
+      const f = (t - 0.6) / 0.4;
+      armTiltX = mix(0.5, 0, f);
+      armR = mix(0.4, 0, f);
+      foreR = mix(0.5, 0.15, f);
+      torsoYaw = mix(0, 0, f);
+      pelvisX = mix(0.1, 0, f);
+      thighL = mix(0.3, 0, f); shinL = mix(-0.25, 0, f);
+      thighR = mix(-0.5, 0, f); shinR = mix(-1.2, 0, f);
+      st.lean = mix(st.lean, 0, Math.min(1, p.dt * SMOOTH));
       handR = 'relaxed';
     }
   }
@@ -204,10 +230,11 @@ export function computePose(st: AnimState, p: AnimInput): Pose {
   }
 
   out.pelvisY = pelvisY;
+  out.pelvisX = pelvisX;
   out.pelvisZ = pelvisZ;
   out.rot.pelvis = [0, pelvisYaw, 0];
   out.rot.torso = [torsoTiltX, torsoYaw, st.lean];
-  out.rot.head = [0, torsoYaw * 0.4, p.pitch * 0.7 - st.lean * 0.8];
+  out.rot.head = [0, -torsoYaw, p.pitch * 0.7 - st.lean * 0.8];
   out.rot.thighR = [0, 0, thighR]; out.rot.thighL = [0, 0, thighL];
   out.rot.shinR = [0, 0, shinR]; out.rot.shinL = [0, 0, shinL];
   out.rot.upperArmR = [armTiltX, 0, armR]; out.rot.upperArmL = [armLTiltX, 0, armL];
