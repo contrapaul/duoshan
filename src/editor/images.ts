@@ -1,10 +1,6 @@
 /**
  * Turning a picture file into a sign image for a map (browser only). Owned by
  * the `signs` role; the map builder calls it from its sign inspector.
- *
- * Stub from the lead: reads the file as-is. The signs role replaces the body
- * (scale down to SIGN_MAX_PX on the longer side, re-encode, enforce
- * MAP_LIMITS.imageChars) and keeps the signatures.
  */
 import { MAP_LIMITS } from '../sim/map';
 
@@ -37,8 +33,11 @@ export async function imageFileToDataUrl(file: File): Promise<string> {
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('could not draw the picture');
     ctx.drawImage(bitmap, 0, 0, width, height);
+    // Safari cannot encode webp and silently returns png, which ignores quality: use jpeg there.
+    const webp = canvas.toDataURL('image/webp', 0.85).startsWith('data:image/webp');
+    const type = webp ? 'image/webp' : 'image/jpeg';
     for (const q of qualityLadder()) {
-      const url = canvas.toDataURL('image/webp', q);
+      const url = canvas.toDataURL(type, q);
       if (url.length <= MAP_LIMITS.imageChars) return url;
     }
     throw new Error('This picture is too big even after shrinking it.');

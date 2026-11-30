@@ -17,6 +17,8 @@ function buildSign(sign: SignDef, images: Record<string, string>): THREE.Mesh | 
     const tex = new THREE.Texture(new Image());
     tex.colorSpace = THREE.SRGBColorSpace;
     const img = tex.image as HTMLImageElement;
+    // A picture that fails to decode stays grey; say so once in the console.
+    img.onerror = () => console.warn(`sign ${sign.id}: picture failed to load`);
     img.onload = () => {
       tex.needsUpdate = true;
       mat.map = tex;
@@ -39,9 +41,22 @@ function buildSign(sign: SignDef, images: Record<string, string>): THREE.Mesh | 
 export function buildSigns(map: Pick<MapDoc, 'signs' | 'images'>): THREE.Group {
   const group = new THREE.Group();
   group.name = 'signs';
-  for (const s of map.signs.slice(0, MAP_LIMITS.signs)) {
+  // Drop signs with a missing picture first, so they never take a slot under the cap.
+  const usable = map.signs.filter((s) => typeof map.images[s.image] === 'string');
+  for (const s of usable.slice(0, MAP_LIMITS.signs)) {
     const mesh = buildSign(s, map.images);
     if (mesh) group.add(mesh);
   }
   return group;
+}
+
+/** Free the GPU side of a group from buildSigns (call before rebuilding it). */
+export function disposeSigns(group: THREE.Group): void {
+  for (const m of group.children as THREE.Mesh[]) {
+    m.geometry.dispose();
+    const mat = m.material as THREE.MeshStandardMaterial;
+    mat.map?.dispose();
+    mat.dispose();
+  }
+  group.clear();
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { buildSigns } from './signs';
-import { mapFromArena } from '../sim/map';
+import { buildSigns, disposeSigns } from './signs';
+import { MAP_LIMITS, mapFromArena } from '../sim/map';
 import { ARENAS } from '../sim/arena';
 import { validateMap } from '../sim/map';
 import type { MapDoc, SignDef } from '../sim/map';
@@ -64,5 +64,20 @@ describe('buildSigns', () => {
     ];
     const result = validateMap(doc);
     expect(result.ok).toBe(true);
+  });
+});
+
+describe('signs review fixes', () => {
+  it('a sign with a missing picture does not take a slot under the cap', () => {
+    const images = { a: 'data:image/png;base64,AAAA' };
+    const signs = [{ id: 'bad', image: 'nope', x: 0, y: 2, z: 0, yaw: 0, width: 1, height: 1 },
+      ...Array.from({ length: MAP_LIMITS.signs }, (_, i) => ({ id: `s${i}`, image: 'a', x: 0, y: 2, z: 0, yaw: 0, width: 1, height: 1 }))];
+    expect(buildSigns({ signs, images }).children).toHaveLength(MAP_LIMITS.signs);
+  });
+
+  it('disposeSigns empties the group', () => {
+    const g = buildSigns({ signs: [{ id: 's', image: 'a', x: 0, y: 2, z: 0, yaw: 0, width: 1, height: 1 }], images: { a: 'data:image/png;base64,AAAA' } });
+    disposeSigns(g);
+    expect(g.children).toHaveLength(0);
   });
 });
