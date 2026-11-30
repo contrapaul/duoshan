@@ -7,6 +7,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { pushClear, type ArenaDef } from '../sim/arena';
 import type { Character, PartName } from './character';
+import { impactFor, type BallHit } from './impact';
 
 const WORLD_GROUP = 0x0001;
 const RAGDOLL_GROUP = 0x0002;
@@ -140,6 +141,27 @@ export class RagdollWorld {
     for (const spec of char.specs) this.scene.attach(char.meshes[spec.name]);
     const r: Ragdoll = { bodies, char, age: 0 };
     this.active.add(r);
+    return r;
+  }
+
+  /**
+   * A ball knockout: the body goes limp from its current pose and every part
+   * listed by `impactFor` gets its push. Frozen signature (lead); the ragdoll
+   * role owns the body. Stub: the nearest-part spawn above, with no extra push.
+   */
+  spawnHit(char: Character, vel: THREE.Vector3, hit: BallHit, seed: number): Ragdoll {
+    const r = this.spawn(char, vel, null, new THREE.Vector3(), seed);
+    const point = new THREE.Vector3(hit.point.x, hit.point.y, hit.point.z);
+    let part: PartName = 'torso';
+    let best = Infinity;
+    for (const [name, body] of r.bodies) {
+      const t = body.translation();
+      const d = point.distanceTo(new THREE.Vector3(t.x, t.y, t.z));
+      if (d < best) { best = d; part = name; }
+    }
+    for (const [name, imp] of Object.entries(impactFor(hit, part)) as [PartName, { x: number; y: number; z: number }][]) {
+      r.bodies.get(name)?.applyImpulse(imp, true);
+    }
     return r;
   }
 

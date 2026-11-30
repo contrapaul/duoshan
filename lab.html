@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DuoShan Motion Lab</title>
+  <style>
+    :root { color-scheme: light dark; --bg: #f4f4f2; --fg: #222; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #1b1d21; --fg: #e8e8e8; } }
+    body { margin: 0; background: var(--bg); color: var(--fg); font: 14px system-ui, sans-serif; }
+    #view { display: block; width: 640px; height: 480px; }
+    #sheet { display: block; max-width: 100%; margin-top: 8px; }
+    p { margin: 8px; }
+  </style>
+</head>
+<body>
+  <p>Motion Lab (dev only, not in the build). Drive it from the console or <code>tools/filmstrip.mjs</code> through <code>window.lab</code>.</p>
+  <canvas id="view" width="640" height="480"></canvas>
+  <img id="sheet" alt="last contact sheet" />
+  <script type="module" src="/src/lab/main.ts"></script>
+</body>
+</html>
