@@ -5,7 +5,7 @@
  * a Durable Object, locally for practice, and headless in tests. Rules follow
  * PROJECT_PLAN.md §4–§5 (Classic).
  */
-import { CLASSIC_GYM, centerlineX, type ArenaDef, type Box } from './arena';
+import { CLASSIC_GYM, centerlineX, type ArenaDef, type Box, type SpawnPoint } from './arena';
 import {
   add, angleBetween, clamp, closestOnSegment, copy, dist, distXZ, dot, lenXZ, lerp, len, norm, reflect,
   rightDir, scale, sub, v3, viewDir, type Vec3,
@@ -77,7 +77,21 @@ export function createGame(opts: GameOptions): GameState {
   return state;
 }
 
+/** The map's own spawn point for this player, if the map sets any for its team. */
+function mapSpawn(state: GameState, p: Player): SpawnPoint | undefined {
+  const own = (state.arena.spawns ?? []).filter((s) => s.team === p.team);
+  if (own.length === 0) return undefined;
+  const idx = state.players.filter((q) => q.team === p.team).indexOf(p);
+  return own[idx % own.length];
+}
+
+function spawnYaw(state: GameState, p: Player): number {
+  return mapSpawn(state, p)?.yaw ?? (p.team === 0 ? 0 : Math.PI);
+}
+
 function spawnPoint(state: GameState, p: Player): Vec3 {
+  const s = mapSpawn(state, p);
+  if (s) return v3(s.x, 0, s.z);
   const teamPlayers = state.players.filter((q) => q.team === p.team);
   const idx = teamPlayers.indexOf(p);
   const n = teamPlayers.length;
@@ -91,7 +105,7 @@ export function resetRound(state: GameState): void {
   for (const p of state.players) {
     p.pos = spawnPoint(state, p);
     p.vel = v3();
-    p.yaw = p.team === 0 ? 0 : Math.PI;
+    p.yaw = spawnYaw(state, p);
     p.pitch = 0;
     p.life = 'active';
     p.tripT = 0; p.tripImmuneT = 0; p.reviveT = 0; p.protectT = 0; p.outOrder = 0;
@@ -654,7 +668,7 @@ function updateRevive(state: GameState, p: Player): void {
     p.pos = spawnPoint(state, p);
     p.vel = v3();
     p.protectT = RULES.spawnProtection;
-    p.yaw = p.team === 0 ? 0 : Math.PI;
+    p.yaw = spawnYaw(state, p);
     state.events.push({ t: 'revive', player: p.id });
   }
 }

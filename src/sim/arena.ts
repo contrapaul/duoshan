@@ -29,7 +29,16 @@ export interface ArenaDef {
   centerline?: { z: number; x: number }[];
   /** Decorative basketball markings under the dodgeball lines (render only). */
   basketballLines?: boolean;
+  /**
+   * Player spawn points set in the map builder. A team's players take its
+   * points in order, wrapping when there are more players than points.
+   * Omitted (or none for a team): spread along that team's back court line.
+   */
+  spawns?: SpawnPoint[];
 }
+
+/** yaw 0 faces +x (toward Red's end), as the sim's viewDir. */
+export interface SpawnPoint { team: 0 | 1; x: number; z: number; yaw: number }
 
 /** x of the centerline at a given z (§5.1). */
 export function centerlineX(arena: ArenaDef, z: number): number {
