@@ -95,7 +95,7 @@ const t0 = Date.now();
 const sendInput = () => {
   for (const p of [p1, p2]) {
     if (!p.ws.readyState || p.ws.readyState !== 1) continue;
-    // 12-byte packet: type=2, seq, move, yaw, pitch, flags — run forward and sprint
+    // 12-byte packet: type=2, seq, move, yaw, pitch, flags: run forward and sprint
     const buf = new ArrayBuffer(12);
     const v = new DataView(buf);
     v.setUint8(0, 2);
@@ -112,7 +112,7 @@ setInterval(sendInput, 33);
 await deadline(4000);
 for (const [i, p] of [p1, p2].entries()) {
   ok(p.state.snaps > 50, `player ${i + 1}: ${p.state.snaps} snapshots in ~4s (want >50)`);
-  ok(p.state.layoutErr === null, `player ${i + 1}: snapshot layout intact (2b fields, LE pinned)${p.state.layoutErr ? ` — ${p.state.layoutErr}` : ''}`);
+  ok(p.state.layoutErr === null, `player ${i + 1}: snapshot layout intact (2b fields, LE pinned)${p.state.layoutErr ? ` (${p.state.layoutErr})` : ''}`);
   ok(p.state.lastTick !== null && p.state.lastTick > p.state.firstTick, `player ${i + 1}: ticks advanced ${p.state.firstTick}→${p.state.lastTick}`);
   ok(p.state.joined >= 1, `player ${i + 1}: saw ${p.state.joined} join broadcast(s)`);
 }
