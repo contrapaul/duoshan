@@ -17,6 +17,9 @@ import { playEvents, unlockAudio } from './audio';
 import { Hud } from './hud';
 import { LocalInput } from './input';
 import { OnlineSession, type WelcomeMsg } from './online';
+import { loadLocalMap } from '../editor/store';
+import { buildSigns } from '../render/signs';
+import { toArena, type MapDoc } from '../sim/map';
 import { hideEndScreen, showEndScreen } from './endscreen';
 import { ACTIONS, ACTION_LABELS, DEFAULT_BINDINGS, formatKey, loadBindings, saveBindings, type Action } from './keys';
 
@@ -106,6 +109,11 @@ let session: OnlineSession | undefined;
 
 const ROOM_RE = /^[A-HJ-NP-Z2-9]{5}$/;
 
+/** A map from the map builder's Play button: /?map=local:<id> (practice only for now). */
+const mapId = /^local:(.+)$/.exec(new URLSearchParams(location.search).get('map') ?? '')?.[1];
+let playMap: MapDoc | undefined;
+try { playMap = mapId ? loadLocalMap(localStorage, mapId) : undefined; } catch { playMap = undefined; }
+
 async function start(): Promise<void> {
   const s = readSettings();
   try {
@@ -118,7 +126,7 @@ async function start(): Promise<void> {
   $('loading').classList.remove('hidden');
 
   const state = createGame({ seed: (Date.now() & 0xffffff) | 1, teamSize: s.teamSize, humans: [LOCAL], ballTypes: ballMix(s.balls, s.teamSize * 2), fullSlow: s.slowmo === 'full',
-    arena: ARENAS.find((a) => a.id === s.arena) ?? ARENAS[0]! });
+    arena: playMap ? toArena(playMap) : ARENAS.find((a) => a.id === s.arena) ?? ARENAS[0]! });
   const brains = new Map<number, BotBrain>();
   for (const p of state.players) if (p.bot) brains.set(p.id, createBrain(p, s.difficulty, state.rng.s + p.id));
 
@@ -127,6 +135,7 @@ async function start(): Promise<void> {
   const canvas = $<HTMLCanvasElement>('game');
   const view = await GameView.create(canvas, state, LOCAL, s.quality);
   view.setFov(s.fov);
+  if (playMap) view.scene.add(buildSigns(playMap));
   input ??= new LocalInput(canvas);
   input.bindings = loadBindings();
   input.sensitivity = s.sensitivity / 1000;
@@ -418,7 +427,11 @@ $('join-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') void 
 $('quit').onclick = () => { quitToMenu(); };
 // Share link: /r/CODE opens the menu with the code ready to join.
 const shareMatch = /^\/r\/([A-HJ-NP-Z2-9]{5})/.exec(location.pathname);
-if (shareMatch) {
+if (mapId && !playMap) $('online-status').textContent = 'That map was not found in this browser. Save it in the map builder first.';
+if (playMap) {
+  $('online-status').textContent = `Playing your map: ${playMap.name}`;
+  void start();
+} else if (shareMatch) {
   $<HTMLInputElement>('join-code').value = shareMatch[1]!;
   history.replaceState(null, '', '/');
   void startOnline('join');
