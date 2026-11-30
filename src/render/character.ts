@@ -56,34 +56,64 @@ function partChildBoxes(spec: PartSpec, body: BodyType): { size: [number, number
   const [w, h, d] = spec.size;
   const children: { size: [number, number, number]; pos: [number, number, number] }[] = [];
   if (spec.name === 'torso') {
-    const plateD = body === 'masc' ? d * 0.82 : d * 0.78;
-    children.push({ size: [0.03, h * 0.68, plateD], pos: [w / 2 + 0.001, 0.02, 0] });
+    if (body === 'fem') {
+      children.push({ size: [0.23, 0.24, 0.36], pos: [0, 0.1, 0] }); // chest
+      children.push({ size: [0.21, 0.24, 0.31], pos: [0, -0.09, 0] }); // waist taper
+    }
+    // masc: straight torso, no children
   } else if (spec.name === 'head') {
-    children.push({ size: [0.02, 0.06, 0.05], pos: [w / 2 + 0.004, -0.02, 0] }); // nose
-    const jawD = body === 'masc' ? 0.21 : 0.17;
-    children.push({ size: [0.08, 0.05, jawD], pos: [w / 2 - 0.06, -h / 2 + 0.025, 0] }); // jaw
+    children.push({ size: [0.035, 0.035, 0.035], pos: [w / 2, -0.02, 0] }); // nose
+    const neck = body === 'fem' ? 0.085 : 0.11;
+    children.push({ size: [neck, 0.07, neck], pos: [0, -h / 2 + 0.025, 0] }); // neck
+    if (body === 'masc') {
+      children.push({ size: [0.1, 0.05, 0.27], pos: [w / 2 - 0.07, -h / 2 + 0.05, 0] }); // squarer jaw
+    }
   } else if (spec.name === 'pelvis') {
-    children.push({ size: [w + 0.02, 0.15, d + 0.03], pos: [0, -0.03, 0] }); // hips
-  } else if (spec.name === 'upperArmR' || spec.name === 'upperArmL') {
-    children.push({ size: [d + 0.03, 0.1, d + 0.03], pos: [0, h / 2 - 0.04, 0] }); // shoulder cap
+    children.push({ size: [w + 0.02, 0.15, d], pos: [0, -0.03, 0] }); // hips
   } else if (spec.name === 'handR' || spec.name === 'handL') {
-    children.push({ size: [w * 0.9, 0.035, d + 0.01], pos: [0, h / 2 - 0.005, 0] }); // knuckles
+    children.push({ size: [w * 0.9, 0.04, d + 0.008], pos: [0, h / 2 - 0.008, 0] }); // knuckles
+  } else if (spec.name === 'footR' || spec.name === 'footL') {
+    children.push({ size: [w, 0.028, d], pos: [0, -h / 2 + 0.012, 0] }); // sole strip
   }
   return children;
 }
 
-/** Merge the part box with cosmetic child boxes into one geometry (one draw call). */
+/** Merge the part box with cosmetic child boxes into one geometry (one draw call). Feet get a dark sole. */
 export function partGeometry(spec: PartSpec, body: BodyType): THREE.BufferGeometry {
+  const useSole = spec.name === 'footR' || spec.name === 'footL';
   const geoms: THREE.BufferGeometry[] = [new THREE.BoxGeometry(...spec.size)];
   for (const c of partChildBoxes(spec, body)) {
     const g = new THREE.BoxGeometry(...c.size);
     g.translate(...c.pos);
+    if (useSole && c.size[1] < spec.size[1]) setVertexColor(g, SOLE_TINT); // tag sole child
     geoms.push(g);
+  }
+  if (useSole) {
+    // The foot box itself gets white vertex colors so the merged geometry is uniform.
+    setVertexColor(geoms[0]!, [1, 1, 1]);
+    // Merge and return; foot material needs vertexColors.
+    const merged = mergeGeometries(geoms)!;
+    for (const g of geoms) g.dispose();
+    return merged;
   }
   const merged = mergeGeometries(geoms)!;
   for (const g of geoms) g.dispose();
   return merged;
 }
+
+/** Vertex colors on a geometry (white shoe, dark sole). */
+function setVertexColor(g: THREE.BufferGeometry, rgb: [number, number, number]): void {
+  const pos = g.getAttribute('position')!;
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    colors[i * 3] = rgb[0];
+    colors[i * 3 + 1] = rgb[1];
+    colors[i * 3 + 2] = rgb[2];
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+}
+
+const SOLE_TINT: [number, number, number] = [0.14, 0.14, 0.16];
 
 /** Rough triangle count per character of one build (outline redraws the same geometry). */
 export function triangleEstimate(body: BodyType): number {
@@ -93,7 +123,7 @@ export function triangleEstimate(body: BodyType): number {
     tris += (g.index ? g.index.count : (g.getAttribute('position')?.count ?? 0)) / 3 * 2; // mesh + outline
     g.dispose();
   }
-  tris += 24; // eyes (two boxes)
+  tris += 36; // eyes (two boxes + brow strip)
   tris += 2 * (4 * 12); // per hand: finger + thumb, each with outline (12 tris per box)
   return tris;
 }
@@ -133,17 +163,17 @@ const CURL: Record<HandPose, number> = { open: 0, grip: 1.35, relaxed: 0.55 };
 function addFingers(palm: THREE.Mesh, side: 1 | -1, skin: THREE.Material, outlineMat: THREE.Material, outlines: THREE.Mesh[]):
   { fingers: THREE.Group; thumb: THREE.Group } {
   const fingers = new THREE.Group();
-  fingers.position.set(0, -0.045, 0);
+  fingers.position.set(0, -0.05, 0);
   palm.add(fingers);
-  const f = new THREE.Mesh(geo([0.085, 0.08, 0.035]), skin);
-  f.position.set(0, -0.04, 0);
+  const f = new THREE.Mesh(geo([0.095, 0.085, 0.04]), skin);
+  f.position.set(0, -0.045, 0);
   f.castShadow = true;
   fingers.add(f);
   const thumb = new THREE.Group();
   thumb.position.set(0.045, 0.01, -side * 0.005);
   palm.add(thumb);
-  const t = new THREE.Mesh(geo([0.03, 0.065, 0.03]), skin);
-  t.position.set(0, -0.03, 0);
+  const t = new THREE.Mesh(geo([0.035, 0.075, 0.035]), skin);
+  t.position.set(0, -0.035, 0);
   t.castShadow = true;
   thumb.add(t);
   for (const m of [f, t]) {
@@ -177,7 +207,8 @@ export function createCharacter(seed: number, outlineColor: number, body?: BodyT
   const mats = new Map<ColorKey, THREE.MeshLambertMaterial>();
   const mat = (k: ColorKey) => {
     let m = mats.get(k);
-    if (!m) mats.set(k, (m = new THREE.MeshLambertMaterial({ color: colors[k], map: voxelTexture() })));
+    // Feet carry vertex colors: white shoe above, dark sole below (merged child).
+    if (!m) mats.set(k, (m = new THREE.MeshLambertMaterial({ color: colors[k], map: voxelTexture(), vertexColors: k === 'shoe' })));
     return m;
   };
   const outlineMat = new THREE.MeshBasicMaterial({ color: outlineColor, side: THREE.BackSide });
@@ -206,14 +237,17 @@ export function createCharacter(seed: number, outlineColor: number, body?: BodyT
   }
   const handR = addFingers(meshes.handR, 1, mat('skin'), outlineMat, outlines);
   const handL = addFingers(meshes.handL, -1, mat('skin'), outlineMat, outlines);
-  // Eyes, merged into one mesh.
+  // Eyes + dark brow strip, merged into one mesh.
   const eyeMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
   const headSpec = SPECS.find((x) => x.name === 'head')!;
   const eyeGeos = [-0.055, 0.055].map((z) => {
     const g = new THREE.BoxGeometry(0.02, 0.04, 0.04);
-    g.translate(headSpec.size[0] / 2 + 0.005, 0.03, z);
+    g.translate(headSpec.size[0] / 2 + 0.008, 0.03, z);
     return g;
   });
+  const brow = new THREE.BoxGeometry(0.008, 0.025, 0.16);
+  brow.translate(headSpec.size[0] / 2 + 0.005, 0.085, 0);
+  eyeGeos.push(brow);
   const eyes = new THREE.Mesh(mergeGeometries(eyeGeos)!, eyeMat);
   meshes.head.add(eyes);
   return {

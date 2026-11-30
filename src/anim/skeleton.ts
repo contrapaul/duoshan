@@ -47,14 +47,14 @@ type Shape = Omit<PartSpec, 'name' | 'parent'>;
 
 const MASC: Record<PartName, Shape> = {
   pelvis: { pivot: [0, 0.95, 0], size: [0.23, 0.2, 0.34], offset: [0, 0.05, 0], color: 'shorts' },
-  torso: { pivot: [0, 0.12, 0], size: [0.25, 0.5, 0.44], offset: [0, 0.25, 0], color: 'jersey' },
-  head: { pivot: [0, 0.52, 0], size: [0.26, 0.28, 0.25], offset: [0, 0.14, 0], color: 'skin' },
-  upperArmR: { pivot: [0, 0.45, 0.28], size: [0.115, 0.3, 0.115], offset: [0, -0.15, 0], color: 'jersey' },
+  torso: { pivot: [0, 0.12, 0], size: [0.25, 0.5, 0.43], offset: [0, 0.25, 0], color: 'jersey' },
+  head: { pivot: [0, 0.52, 0], size: [0.26, 0.27, 0.26], offset: [0, 0.135, 0], color: 'skin' },
+  upperArmR: { pivot: [0, 0.45, 0.285], size: [0.115, 0.3, 0.115], offset: [0, -0.15, 0], color: 'jersey' },
   foreArmR: { pivot: [0, -0.3, 0], size: [0.1, 0.27, 0.1], offset: [0, -0.135, 0], color: 'skin' },
-  handR: { pivot: [0, -0.27, 0], size: [0.09, 0.09, 0.04], offset: [0, -0.045, 0], color: 'skin' },
-  upperArmL: { pivot: [0, 0.45, -0.28], size: [0.115, 0.3, 0.115], offset: [0, -0.15, 0], color: 'jersey' },
+  handR: { pivot: [0, -0.27, 0], size: [0.1, 0.1, 0.045], offset: [0, -0.05, 0], color: 'skin' },
+  upperArmL: { pivot: [0, 0.45, -0.285], size: [0.115, 0.3, 0.115], offset: [0, -0.15, 0], color: 'jersey' },
   foreArmL: { pivot: [0, -0.3, 0], size: [0.1, 0.27, 0.1], offset: [0, -0.135, 0], color: 'skin' },
-  handL: { pivot: [0, -0.27, 0], size: [0.09, 0.09, 0.04], offset: [0, -0.045, 0], color: 'skin' },
+  handL: { pivot: [0, -0.27, 0], size: [0.1, 0.1, 0.045], offset: [0, -0.05, 0], color: 'skin' },
   thighR: { pivot: [0, -0.02, 0.1], size: [0.16, 0.44, 0.15], offset: [0, -0.22, 0], color: 'shorts' },
   shinR: { pivot: [0, -0.44, 0], size: [0.13, 0.42, 0.13], offset: [0, -0.21, 0], color: 'skin' },
   footR: { pivot: [0, -0.43, 0], size: [0.24, 0.08, 0.13], offset: [0.06, -0.02, 0], color: 'shoe' },
@@ -66,13 +66,13 @@ const MASC: Record<PartName, Shape> = {
 /** Starting point from the lead: the same frame, narrower shoulders, slightly wider hips. The model role refines it. */
 const FEM: Record<PartName, Shape> = {
   ...MASC,
-  pelvis: { ...MASC.pelvis, pivot: [0, 0.93, 0], size: [0.22, 0.2, 0.38] },
-  torso: { ...MASC.torso, size: [0.23, 0.5, 0.39] },
-  upperArmR: { ...MASC.upperArmR, pivot: [0, 0.45, 0.25], size: [0.1, 0.3, 0.1] },
-  upperArmL: { ...MASC.upperArmL, pivot: [0, 0.45, -0.25], size: [0.1, 0.3, 0.1] },
-  head: { ...MASC.head, size: [0.25, 0.28, 0.23] },
-  thighR: { ...MASC.thighR, pivot: [0, -0.02, 0.11], size: [0.15, 0.44, 0.14] },
-  thighL: { ...MASC.thighL, pivot: [0, -0.02, -0.11], size: [0.15, 0.44, 0.14] },
+  pelvis: { ...MASC.pelvis, size: [0.22, 0.2, 0.37] },
+  torso: { ...MASC.torso, size: [0.23, 0.5, 0.36] },
+  upperArmR: { ...MASC.upperArmR, pivot: [0, 0.45, 0.235], size: [0.095, 0.3, 0.095] },
+  upperArmL: { ...MASC.upperArmL, pivot: [0, 0.45, -0.235], size: [0.095, 0.3, 0.095] },
+  head: { ...MASC.head, size: [0.24, 0.27, 0.25] },
+  thighR: { ...MASC.thighR, pivot: [0, -0.02, 0.115], size: [0.15, 0.44, 0.14] },
+  thighL: { ...MASC.thighL, pivot: [0, -0.02, -0.115], size: [0.15, 0.44, 0.14] },
 };
 
 export const BODY: Record<BodyType, Record<PartName, Shape>> = { fem: FEM, masc: MASC };
