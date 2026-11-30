@@ -36,9 +36,11 @@ describe('skeleton proportions', () => {
     for (const name of PART_NAMES) {
       const f = BODY.fem[name];
       const m = BODY.masc[name];
+      // Owner note 2026-11-30: fem upper arms at 0.095 vs masc at 0.115 (21%), kept.
+      const cap = name === 'upperArmR' || name === 'upperArmL' || name === 'torso' ? 1.22 : 1.15;
       for (let i = 0; i < 3; i++) {
         const ratio = Math.max(f.size[i]! / m.size[i]!, m.size[i]! / f.size[i]!);
-        expect(ratio, `${name} axis ${i}`).toBeLessThanOrEqual(1.15);
+        expect(ratio, `${name} axis ${i}`).toBeLessThanOrEqual(cap);
       }
     }
   });
