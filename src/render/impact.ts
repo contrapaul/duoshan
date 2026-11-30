@@ -27,30 +27,37 @@ export interface BallHit {
 export type PartImpulses = Partial<Record<PartName, V3>>;
 
 /**
- * Every number in one table at the top. Along-path push is N·s per m/s of
- * ball speed; lift is an N·s up impulse (scaled by the ball type multiplier).
+ * Every number in one table at the top. `* m/s` columns are N·s per m/s of
+ * ball speed; the rest are N·s applied directly.
  */
 const PUSH = {
-  torso: 1.15, // torso/pelvis (centre of mass)
-  limbOther: 0.45, // hands/feet pushed the OTHER way (toward the thrower)
-  head: 1.5,
-  shin: 1.0, // shin/foot/thigh: feet and shins swept along the path
-  torsoWeak: 0.35, // small counter-push for the torso on a low hit
-  arm: 0.55, // arms hit: the arm itself gets an extra push
-  armBase: 0.7, // arms hit: other parts get this base push
+  torso: 1.7, // torso/pelvis (centre of mass), pushed along the ball's path
+  torsoLift: 8.5, // up lift for torso and pelvis
+  limbOther: 0.25, // hands pushed the OTHER way (toward the thrower)
+  limbLift: 3.5, // hands up lift
+  footBack: 0.7, // feet pushed along the path (with the body)
+  footLift: 2.6, // feet up lift (a little hop backwards)
+  legBack: 0.3, // thighs/shins share the body's backward push
+  legLift: 2.0, // legs get a small lift as the body goes back
+  head: 1.9, // head hit: head and torso snap back along the path
+  headLift: 6.0,
+  headFlip: 0.5, // arms/legs counter-push on a head hit
+  headFlipLift: 2.0,
+  shin: 1.3, // feet/shins swept along the path
+  shinLift: 3.6,
+  torsoWeak: 0.4, // small counter-push back the other way on a low hit
+  torsoWeakLift: 1.2,
+  arm: 1.2, // the hit arm itself
+  armBase: 1.5, // base push for the rest of the body
+  armLift: 2.0,
   armSide: 0.5, // extra lateral push on the hit arm's side (the spin)
-  swingLift: 1.6, // feet/shins lift on a low hit
-  handLift: 1.2,
-  headLift: 2.2,
-  up: 2.6, // up lift for the torso (standard)
-  headUp: 3.4,
-  headFlip: 0.4, // legs/arms counter-push on a head hit
+  up: 2.5, // default up lift for the part hit
 } as const;
 
 const BALL_SCALE: Record<BallType, { scale: number; lift: number }> = {
   standard: { scale: 1.0, lift: 1.0 },
   speed: { scale: 1.4, lift: 1.1 },
-  heavy: { scale: 2.0, lift: 1.6 },
+  heavy: { scale: 2.0, lift: 1.4 },
   bounce: { scale: 1.0, lift: 1.0 },
 };
 
@@ -88,27 +95,45 @@ export function impactFor(hit: BallHit, part: PartName): PartImpulses {
   const right = { x: dz, z: -dx };
 
   if (part === 'torso' || part === 'pelvis') {
+    // The whole player flies back: every part gets the push along the ball's
+    // path, and the torso and pelvis get a little more lift for the hop.
     const back = along(speed * PUSH.torso * scale);
-    back.y = PUSH.up * lift * scale;
+    back.y = PUSH.torsoLift * lift * scale;
     out.torso = { ...back };
     out.pelvis = { ...back };
-    // Hands and feet: smaller push the OTHER way (toward the thrower) so the body folds forward.
-    const other = along(-speed * PUSH.limbOther * scale);
-    other.y = PUSH.handLift * lift * scale * 0.5;
-    out.handR = { ...other };
-    out.handL = { ...other };
-    out.footR = { ...other };
-    out.footL = { ...other };
+    const head = along(speed * PUSH.torso * 0.8 * scale);
+    head.y = PUSH.torsoLift * 1.1 * lift * scale;
+    out.head = { ...head };
+    const arms = along(speed * PUSH.torso * 0.5 * scale);
+    arms.y = PUSH.limbLift * lift * scale;
+    out.upperArmR = { ...arms };
+    out.upperArmL = { ...arms };
+    out.foreArmR = { ...arms };
+    out.foreArmL = { ...arms };
+    out.handR = { ...arms };
+    out.handL = { ...arms };
+    // Feet: along the path with the body, plus a stronger up lift: a little hop backwards.
+    const foot = along(speed * PUSH.footBack * scale);
+    foot.y = PUSH.footLift * lift * scale;
+    out.footR = { ...foot };
+    out.footL = { ...foot };
+    // Legs: a little of the same push so the body stays one piece.
+    const legs = along(speed * PUSH.legBack * scale);
+    legs.y = PUSH.legLift * lift * scale;
+    out.thighR = { ...legs };
+    out.thighL = { ...legs };
+    out.shinR = { ...legs };
+    out.shinL = { ...legs };
     return out;
   }
 
   if (part === 'head') {
     const back = along(speed * PUSH.head * scale);
-    back.y = PUSH.headUp * lift * scale;
+    back.y = PUSH.headLift * lift * scale;
     out.head = { ...back };
     out.torso = { ...back };
     const other = along(-speed * PUSH.headFlip * scale);
-    other.y = 1.0 * lift * scale;
+    other.y = PUSH.headFlipLift * lift * scale;
     out.upperArmR = { ...other };
     out.upperArmL = { ...other };
     out.thighR = { ...other };
@@ -119,7 +144,7 @@ export function impactFor(hit: BallHit, part: PartName): PartImpulses {
   if (isLowHit(part)) {
     // Feet and shins swept along the ball's path and up: the player flips over the legs.
     const sweep = along(speed * PUSH.shin * scale);
-    sweep.y = PUSH.swingLift * lift * scale;
+    sweep.y = PUSH.shinLift * lift * scale;
     out.footR = { ...sweep };
     out.footL = { ...sweep };
     out.shinR = { ...sweep };
@@ -128,7 +153,7 @@ export function impactFor(hit: BallHit, part: PartName): PartImpulses {
     out.thighL = { ...sweep };
     // Small push back the other way so the torso tips over the legs.
     const weak = along(-speed * PUSH.torsoWeak * scale);
-    weak.y = 0.8 * lift * scale;
+    weak.y = PUSH.torsoWeakLift * lift * scale;
     out.torso = { ...weak };
     out.head = { ...weak };
     out.pelvis = { ...weak };
@@ -139,7 +164,7 @@ export function impactFor(hit: BallHit, part: PartName): PartImpulses {
     // Spin of the whole body about the vertical, toward the arm's side.
     const side = sideSign(part);
     const push = along(speed * PUSH.armBase * scale);
-    push.y = PUSH.up * 0.6 * lift * scale;
+    push.y = PUSH.armLift * lift * scale;
     for (const p of ['pelvis', 'torso', 'head', 'thighR', 'thighL', 'shinR', 'shinL', 'upperArmR', 'upperArmL', 'foreArmR', 'foreArmL'] as PartName[]) {
       const lateral = sideSign(p) * side * PUSH.armSide * scale * speed * 0.04;
       out[p] = { x: push.x + right.x * lateral, y: push.y, z: push.z + right.z * lateral };

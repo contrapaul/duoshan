@@ -151,12 +151,21 @@ describe('ragdoll impacts', () => {
       expect(angle, `${child} hinge angle`).toBeLessThanOrEqual(isKnee ? 0.01 : 2.5 + 0.01);
     }
 
-    // Pelvis moved 0.8 to 1.5 m back along the path (ball travels in -x).
+    // Pelvis moved 0.9 to 1.6 m back along the path (ball travels in -x).
     const startP = start.get('pelvis')!;
     const endP = r.bodies.get('pelvis')!.translation();
     const traveled = startP.x - endP.x;
-    expect(traveled).toBeGreaterThan(0.8);
-    expect(traveled).toBeLessThan(1.5);
+    expect(traveled).toBeGreaterThan(0.9);
+    expect(traveled).toBeLessThan(1.6);
+
+    // Deterministic per seed, but different seeds throw the body a little differently.
+    const scene3 = new THREE.Scene();
+    const world3 = await RagdollWorld.create(scene3, EMPTY_ARENA);
+    const r3 = world3.spawnHit(fakeCharacter(), new THREE.Vector3(), hit, 0.83);
+    for (let i = 0; i < 120; i++) world3.step(1 / 60);
+    const pelvis3 = r3.bodies.get('pelvis')!.translation();
+    expect(Math.abs(pelvis3.x - endP.x), 'different seeds move the body a little differently').toBeGreaterThan(0.001);
+    world3.remove(r3);
 
     // No two non-adjacent parts overlap by more than 2 cm.
     const parts = Array.from(r.bodies.keys());
