@@ -83,7 +83,6 @@ export class Hud {
       if (e.t === 'block' && e.broke && e.player === this.local) this.hurt = 0.4;
       if (e.t === 'round_start') this.showBanner('DODGE!', 1.2);
       if (e.t === 'round_end') this.showBanner(`${e.winner === state.players[this.local]!.team ? 'Your team' : 'Other team'} wins the round`, 3);
-      if (e.t === 'match_end') this.showBanner(`${e.winner === state.players[this.local]!.team ? 'YOU WIN THE MATCH' : 'Match lost'}`, 3);
     }
     if (this.feed.length > FEED_MAX) this.feed.splice(0, this.feed.length - FEED_MAX);
   }
@@ -100,7 +99,7 @@ export class Hud {
     clock.innerHTML = `<span class="time">${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}</span>`
       + (state.suddenDeath ? '<small class="sd">SUDDEN DEATH</small>' : state.roundT >= 150 ? '<small>OVERTIME</small>' : '');
     clock.classList.toggle('sd', state.suddenDeath);
-    $('score').innerHTML = `<span class="mate">YOUR TEAM ${state.score[myTeam]}</span> — <span class="foe">${state.score[1 - myTeam]} OPPONENTS</span><small>Round ${state.round} · first to 4</small>`;
+    $('score').innerHTML = `<span class="mate">YOUR TEAM ${state.score[myTeam]}</span> - <span class="foe">${state.score[1 - myTeam]} OPPONENTS</span><small>Round ${state.round} · first to 4</small>`;
     const dots = (team: 0 | 1) => state.players.filter((p) => p.team === team)
       .map((p) => `<span class="dot ${p.life === 'out' && p.reviveT <= 0 ? 'out' : ''}"></span>`).join('');
     $('alive').innerHTML = `<div class="mate">${dots(myTeam)}</div><div class="foe">${dots((1 - myTeam) as 0 | 1)}</div>`;

@@ -104,12 +104,12 @@ export class GameView {
     this.target = createTarget();
     this.scene.add(this.target);
     const court = state.arena.court;
-    const stripGeo = new THREE.BoxGeometry(0.14, 0.04, court.halfWidth * 2);
-    const stripMat = new THREE.MeshBasicMaterial({ color: 0xff2d2d, transparent: true, opacity: 0.75 });
+    const stripGeo = new THREE.BoxGeometry(0.3, 0.08, court.halfWidth * 2);
+    const stripMat = new THREE.MeshBasicMaterial({ color: 0xff2d2d, transparent: true, opacity: 0.9 });
     const backL = new THREE.Mesh(stripGeo, stripMat);
     const backR = new THREE.Mesh(stripGeo, stripMat.clone());
-    backL.position.set(-court.halfLength, 0.02, 0);
-    backR.position.set(court.halfLength, 0.02, 0);
+    backL.position.set(-court.halfLength, 0.04, 0);
+    backR.position.set(court.halfLength, 0.04, 0);
     backL.visible = backR.visible = false;
     this.scene.add(backL, backR);
     this.backLineMeshes = [backL, backR];
@@ -260,7 +260,7 @@ export class GameView {
       c.root.updateMatrixWorld(true);
       m.position.copy(c.meshes.handR.localToWorld(new THREE.Vector3(0, -0.04, -(BALLS[b.type].radius + 0.02))));
     } else {
-      // Loose balls sit where the referee says — or where forward prediction
+      // Loose balls sit where the referee says, or where forward prediction
       // puts them in online mode (pos + vel × Δt, computed by the caller).
       m.position.set(pred ? pred.x : lerp(prev.x, b.pos.x, alpha), pred ? pred.y : lerp(prev.y, b.pos.y, alpha), pred ? pred.z : lerp(prev.z, b.pos.z, alpha));
     }
