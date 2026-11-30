@@ -5,7 +5,7 @@
  * part that snaps: it is deliberately fast (0.08 s).
  */
 import type { AnimInput, AnimState, HandPose, Pose } from './pose';
-import { restPose } from './pose';
+import { restPose, THROW_ANIM_S } from './pose';
 
 const SMOOTH = 7; // ~0.1 s easing at 60 fps
 
@@ -170,7 +170,7 @@ export function computePose(st: AnimState, p: AnimInput): Pose {
   }
 
   if (st.throwT > 0) {
-    const t = 1 - st.throwT / 0.25; // 0 at release
+    const t = 1 - st.throwT / THROW_ANIM_S; // 0 at release
     if (t < 0.32) {
       // Whip: hips to shoulder to elbow over 0.08 s.
       const w = t / 0.32;
