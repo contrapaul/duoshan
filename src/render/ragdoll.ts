@@ -11,8 +11,8 @@ import { impactFor, type BallHit } from './impact';
 
 const WORLD_GROUP = 0x0001;
 const RAGDOLL_GROUP = 0x0002;
-// Ragdoll parts collide with the world only (never with each other or other ragdolls).
-const RAGDOLL_FILTER = (RAGDOLL_GROUP << 16) | WORLD_GROUP;
+// Ragdoll parts collide with the world and with each other (non-adjacent parts).
+const RAGDOLL_FILTER = (RAGDOLL_GROUP << 16) | (RAGDOLL_GROUP | WORLD_GROUP);
 const WORLD_FILTER = (WORLD_GROUP << 16) | RAGDOLL_GROUP;
 /** Ragdolls start this far (m) from any wall; limbs reach about this far from the body's centre. */
 const RAGDOLL_CLEARANCE = 0.55;
@@ -33,11 +33,26 @@ const IMPULSE_SCALE = 20;
 /** Speed caps (m/s, rad/s): enough for a heavy-ball flip, never a launch. */
 const MAX_LIN = 12;
 const MAX_ANG = 14;
+/** Knee/elbow hinge limits (rad): knee bends the shin BACK (0 to -2.4), elbow bends the forearm forward (0 to 2.5). */
+const KNEE_LIMITS: [number, number] = [-2.4, 0];
+const ELBOW_LIMITS: [number, number] = [0, 2.5];
+/** Muscle tone (spherical joints): initial stiffness (torque N·m per rad), low floor, fade time (s). */
+const MUSCLE_INIT = 3.5;
+const MUSCLE_FLOOR = 0.45;
+const MUSCLE_FADE = 0.6;
+
+interface Muscle {
+  parent: RAPIER.RigidBody;
+  child: RAPIER.RigidBody;
+  /** Relative rotation of child in parent's frame at spawn (the pose the tone holds). */
+  spawnRel: THREE.Quaternion;
+}
 
 export interface Ragdoll {
   bodies: Map<PartName, RAPIER.RigidBody>;
   char: Character;
   age: number;
+  muscles: Muscle[];
 }
 
 export class RagdollWorld {
@@ -117,21 +132,38 @@ export class RagdollWorld {
         if (dd < nearestD) { nearestD = dd; nearest = body; }
       }
     }
-    // Spherical joints at each child's pivot.
-    const pivotWorld = new THREE.Vector3();
+    // Joints at each child's pivot. Knees and elbows are revolute hinges with
+    // limits; hands/feet stay welded; everything else is spherical with a
+    // muscle-tone motor (see the Muscle list in the Ragdoll).
+    const muscles: Muscle[] = [];
     for (const spec of char.specs) {
       if (!spec.parent) continue;
-      char.pivots[spec.name].getWorldPosition(pivotWorld).add(shift);
+      const pivotWorld = char.pivots[spec.name].getWorldPosition(new THREE.Vector3());
+      pivotWorld.add(shift);
       const a = bodies.get(spec.parent)!;
       const b = bodies.get(spec.name)!;
       const la = toLocal(a, pivotWorld);
       const lb = toLocal(b, pivotWorld);
-      // Hands and feet are welded to their limb: a free wrist/ankle lets these
-      // light parts spin in place forever.
-      const data = RIGID_PARTS.has(spec.name)
-        ? RAPIER.JointData.fixed(la, invRot(a), lb, invRot(b))
-        : RAPIER.JointData.spherical(la, lb);
-      this.world.createImpulseJoint(data, a, b, true);
+      const isKnee = spec.name === 'shinR' || spec.name === 'shinL';
+      const isElbow = spec.name === 'foreArmR' || spec.name === 'foreArmL';
+      let joint: RAPIER.ImpulseJoint;
+      if (RIGID_PARTS.has(spec.name)) {
+        joint = this.world.createImpulseJoint(RAPIER.JointData.fixed(la, invRot(a), lb, invRot(b)), a, b, true);
+      } else if (isKnee) {
+        joint = this.world.createImpulseJoint(RAPIER.JointData.revolute(la, lb, { x: 0, y: 0, z: 1 }), a, b, true);
+        (joint as RAPIER.RevoluteImpulseJoint).setLimits(KNEE_LIMITS[0], KNEE_LIMITS[1]);
+      } else if (isElbow) {
+        joint = this.world.createImpulseJoint(RAPIER.JointData.revolute(la, lb, { x: 0, y: 0, z: 1 }), a, b, true);
+        (joint as RAPIER.RevoluteImpulseJoint).setLimits(ELBOW_LIMITS[0], ELBOW_LIMITS[1]);
+      } else {
+        joint = this.world.createImpulseJoint(RAPIER.JointData.spherical(la, lb), a, b, true);
+        const qa = a.rotation(); const qb = b.rotation();
+        const spawnRel = new THREE.Quaternion(qa.x, qa.y, qa.z, qa.w).invert()
+          .multiply(new THREE.Quaternion(qb.x, qb.y, qb.z, qb.w));
+        muscles.push({ parent: a, child: b, spawnRel });
+      }
+      // Jointed neighbours must not collide (they are connected parts, not separate bodies).
+      joint.setContactsEnabled(false);
     }
     const target = nearest ?? bodies.get('torso')!;
     const k = IMPULSE_SCALE;
@@ -139,7 +171,7 @@ export class RagdollWorld {
 
     // Detach meshes into world space; physics drives them from now on.
     for (const spec of char.specs) this.scene.attach(char.meshes[spec.name]);
-    const r: Ragdoll = { bodies, char, age: 0 };
+    const r: Ragdoll = { bodies, char, age: 0, muscles };
     this.active.add(r);
     return r;
   }
@@ -183,6 +215,7 @@ export class RagdollWorld {
 
   step(dt: number): void {
     this.world.timestep = dt;
+    this.applyMuscles();
     this.world.step();
     for (const r of this.active) {
       r.age += dt;
@@ -193,6 +226,44 @@ export class RagdollWorld {
         const q = body.rotation();
         m.position.set(t.x, t.y, t.z);
         m.quaternion.set(q.x, q.y, q.z, q.w);
+      }
+    }
+  }
+
+  /**
+   * Muscle tone: a manual angular spring on each spherical joint, pulling the
+   * child's relative rotation back toward its spawn pose. The `@dimforge/rapier3d-compat`
+   * build does not expose the spherical motor API (spherical joints come back as
+   * generic joints, which have no motor methods), so this is a torque instead.
+   * Stiffness fades over MUSCLE_FADE seconds to a low floor: the body starts in
+   * a body shape, then goes floppy without folding through itself.
+   */
+  private applyMuscles(): void {
+    for (const r of this.active) {
+      const fade = Math.max(0, 1 - r.age / MUSCLE_FADE);
+      const k = MUSCLE_FLOOR + (MUSCLE_INIT - MUSCLE_FLOOR) * fade;
+      const qa = new THREE.Quaternion();
+      const qb = new THREE.Quaternion();
+      const rel = new THREE.Quaternion();
+      const err = new THREE.Quaternion();
+      for (const m of r.muscles) {
+        const a = m.parent, b = m.child;
+        const ja = a.rotation();
+        const jbb = b.rotation();
+        qa.set(ja.x, ja.y, ja.z, ja.w);
+        qb.set(jbb.x, jbb.y, jbb.z, jbb.w);
+        rel.copy(qa).invert().multiply(qb);
+        err.copy(m.spawnRel).multiply(rel.clone().invert());
+        if (err.lengthSq() === 0) continue;
+        const angle = 2 * Math.acos(Math.min(1, err.w));
+        if (angle < 0.02) continue;
+        const axis = new THREE.Vector3(err.x, err.y, err.z);
+        const len = axis.length();
+        if (len < 1e-5) continue;
+        axis.divideScalar(len);
+        // Torque back toward the spawn pose, in world space.
+        b.applyTorqueImpulse({ x: axis.x * angle * k, y: axis.y * angle * k, z: axis.z * angle * k }, true);
+        a.applyTorqueImpulse({ x: -axis.x * angle * k * 0.5, y: -axis.y * angle * k * 0.5, z: -axis.z * angle * k * 0.5 }, true);
       }
     }
   }
