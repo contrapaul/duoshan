@@ -6,7 +6,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { pushClear, type ArenaDef } from '../sim/arena';
-import { PART_SPECS, type Character, type PartName } from './character';
+import type { Character, PartName } from './character';
 
 const WORLD_GROUP = 0x0001;
 const RAGDOLL_GROUP = 0x0002;
@@ -91,7 +91,7 @@ export class RagdollWorld {
     const root = char.root.position;
     const clear = pushClear(this.arena, root.x, root.z, RAGDOLL_CLEARANCE);
     const shift = new THREE.Vector3(clear.x - root.x, 0, clear.z - root.z);
-    for (const spec of PART_SPECS) {
+    for (const spec of char.specs) {
       const mesh = char.meshes[spec.name];
       mesh.matrixWorld.decompose(tmpP, tmpQ, tmpS);
       tmpP.add(shift);
@@ -118,7 +118,7 @@ export class RagdollWorld {
     }
     // Spherical joints at each child's pivot.
     const pivotWorld = new THREE.Vector3();
-    for (const spec of PART_SPECS) {
+    for (const spec of char.specs) {
       if (!spec.parent) continue;
       char.pivots[spec.name].getWorldPosition(pivotWorld).add(shift);
       const a = bodies.get(spec.parent)!;
@@ -137,7 +137,7 @@ export class RagdollWorld {
     target.applyImpulse({ x: impulse.x * k, y: impulse.y * k, z: impulse.z * k }, true);
 
     // Detach meshes into world space; physics drives them from now on.
-    for (const spec of PART_SPECS) this.scene.attach(char.meshes[spec.name]);
+    for (const spec of char.specs) this.scene.attach(char.meshes[spec.name]);
     const r: Ragdoll = { bodies, char, age: 0 };
     this.active.add(r);
     return r;
