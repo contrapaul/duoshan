@@ -116,7 +116,8 @@ export type SimEvent =
   | { t: 'target_spawn' }
   | { t: 'target_hit'; player: number; coins: number }
   | { t: 'target_gone' }
-  | { t: 'ko'; player: number; by: number; ball: number; cause: 'hit' | 'catch' | 'line' | 'heavy_catch'; point: Vec3; impulse: Vec3; seed: number; special: string[] }
+  /** ballVel: the ball's velocity at contact (hit and heavy_catch), so every client can throw the body around the same way. */
+  | { t: 'ko'; player: number; by: number; ball: number; cause: 'hit' | 'catch' | 'line' | 'heavy_catch'; point: Vec3; impulse: Vec3; seed: number; special: string[]; ballVel?: Vec3 }
   | { t: 'trip'; player: number; cause: 'wall' | 'collision' | 'heavy' | 'speedball'; impulse: Vec3; seed: number }
   | { t: 'getup'; player: number }
   | { t: 'revive'; player: number }

@@ -675,7 +675,7 @@ function trip(state: GameState, p: Player, cause: 'wall' | 'collision' | 'heavy'
 
 function knockOut(
   state: GameState, p: Player, byId: number, ballId: number,
-  cause: Extract<SimEvent, { t: 'ko' }>['cause'], point: Vec3, impulse: Vec3, extra: string[] = [],
+  cause: Extract<SimEvent, { t: 'ko' }>['cause'], point: Vec3, impulse: Vec3, extra: string[] = [], ballVel?: Vec3,
 ): void {
   if (p.life === 'out') return;
   if (p.held >= 0) dropBall(p, state.balls[p.held]!);
@@ -702,7 +702,9 @@ function knockOut(
   }
   special.push(...extra);
   state.firstKoThisRound = true;
-  state.events.push({ t: 'ko', player: p.id, by: byId, ball: ballId, cause, point, impulse, seed: nextInt(state.rng, 1 << 30), special });
+  const ev: SimEvent = { t: 'ko', player: p.id, by: byId, ball: ballId, cause, point, impulse, seed: nextInt(state.rng, 1 << 30), special };
+  if (ballVel) ev.ballVel = copy(ballVel);
+  state.events.push(ev);
   // §5.1 sudden death: the next knockout of any player ends the match.
   if (state.suddenDeath && (state.phase === 'play' || state.phase === 'round_end')) {
     state.phase = 'match_end';
@@ -879,7 +881,7 @@ function collideBallPlayers(state: GameState, ball: Ball): void {
       ball.hits.push(p.id);
       const impulse = scale(ball.vel, def.koImpulse * 0.15);
       const bigOof = ball.pos.y > p.pos.y + playerHeight(p) - SLOWMO.headZone;
-      knockOut(state, p, ball.thrower, ball.id, 'hit', point, impulse, bigOof ? ['big_oof'] : []);
+      knockOut(state, p, ball.thrower, ball.id, 'hit', point, impulse, bigOof ? ['big_oof'] : [], ball.vel);
       if (bigOof && nextFloat(state.rng) < SLOWMO.bigOofChance) startSlowmo(state, 'big_oof', SLOWMO.bigOofSeconds);
       // The ball stays live after a knockout and can take out a second player (§4.4 rule 3).
       ball.vel = scale(reflect(ball.vel, n), 0.35);
@@ -970,7 +972,7 @@ function checkCatch(state: GameState, ball: Ball): boolean {
     const toBall = sub(hit, e);
     if (!def.catchable) {
       ball.hits.push(p.id);
-      knockOut(state, p, ball.thrower, ball.id, 'heavy_catch', copy(ball.pos), scale(ball.vel, def.koImpulse * 0.15));
+      knockOut(state, p, ball.thrower, ball.id, 'heavy_catch', copy(ball.pos), scale(ball.vel, def.koImpulse * 0.15), [], ball.vel);
       return false;
     }
     const thrower = state.players[ball.thrower];

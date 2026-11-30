@@ -69,6 +69,14 @@ describe('ball handling', () => {
     return events;
   }
 
+  it('a ball knockout carries the ball velocity at contact, for the ragdoll hit', () => {
+    const s = setupThrow();
+    const ev = throwAt(s, null);
+    const ko = ev.find((e) => e.t === 'ko');
+    expect(ko && ko.t === 'ko' && ko.ballVel).toBeTruthy();
+    if (ko?.t === 'ko' && ko.ballVel) expect(ko.ballVel.x).toBeGreaterThan(5); // thrown toward +x
+  });
+
   it('a live ball knocks out an opponent', () => {
     const s = setupThrow();
     const ev = throwAt(s, null);
