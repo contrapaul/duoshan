@@ -2,6 +2,15 @@
 
 *Status as of 2026-10-21 (Phase 0 and 1 complete; Phase 2 next). Read this first, then `PROJECT_PLAN.md` (the source of truth for design and architecture) and `CLAUDE.md` (coding guidelines).*
 
+## 2026-11-30: new requests and a swarm build (plan only, no code)
+
+- **Asked:** review the repo and outline next steps for a swarm build on the DGX Spark and two V100s (method in `~/Documents/INKLING.md`). Then the owner added: a map builder (like dart's) where the owner sets spawn points and places images on wall signs, with arenas built there instead of by the development work; a dive with tumble recovery; a player model upgrade; a skin painter, with skins students unlock through play; and an experimental "publish map" feature for logged-in students.
+- **Done:** written into `PROJECT_PLAN.md`: the v0.7 status note, the dive row in §4.2, change notes in §7, §11.3 and Phase 5, the 2c status in Phase 2, the new "Plan change 2026-11-30" section in §15.2 (lead prep, swarm round 1, lead-owned work, post-accounts work), and questions Q-M1 to Q-M6 in §17.5.
+- **Decided:** the owner approved all V100 use. Q-M1 answered by the owner: a slim DuoShan editor reusing dart's editor modules, with a map format in `src/sim` that the referee also loads. Netcode, the dive and the snapshot format stay with the lead. Publishing waits for accounts and needs an approval queue.
+- **Found:** slice 2c's code appears to be in commit `f05c90e` ("Tuning", 2026-10-23), but nothing records it as verified. The phase table below still describes 2c as next.
+- **Not done:** no code, no checks run, nothing committed. No `AGENTS.md` or `.swarm/` yet. The owner has more personal tasks to add.
+- **Next:** owner answers Q-M2 and Q-M3; lead verifies 2c and does the prep in §15.2 step 1.
+
 ## 1. What this is
 
 DuoShan is a browser-based multiplayer dodgeball game (first person, voxel characters, ragdolls). It is being built for middle and high school students at the owner's school in Shenzhen, and should also be playable worldwide. It is an unofficial project, but school leadership has approved it. Most players use M1+ MacBook Airs.
