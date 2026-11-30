@@ -1209,6 +1209,14 @@ The owner's requests on 2026-11-30, and how the work is split. The build runs as
 
 **Stays with the owner:** uniforms and skins, map themes, Code of Conduct wording, audio, names. Builders leave a `[Paul]` placeholder.
 
+**Round 1 as run (2026-11-30, lead decisions):**
+- Slice 2c verified, with one fix: commit `f05c90e` had dropped the 30 Hz input timer without calling the new per-frame `sendInput()`, so online players sent no input. Fixed in `f08b0f1` (inputs per frame, local player and live balls drawn ahead of the snapshot in `src/net/predict.ts`), with tests for the prediction and the catch rewind. `room-check` passes.
+- `game.ts` was **not** split. Only the rules role writes the sim this round, so the ownership map does the job a split would have done. Split later if two roles need the sim at once.
+- The map format is frozen in `src/sim/map.ts`: an `ArenaDef` plus spawn points, signs and inline images (png, jpeg or webp data URLs, nothing fetched), with caps. Maps may set spawn points; round starts and revives use them. Built-in arenas stay as TypeScript and open in the builder as copies.
+- New `GameState` fields for the rules role: `matchClock`, `roundT`, `backLine`, `suddenDeath`; `match_end` carries a reason.
+- Overtime numbers (the plan gave only the 2:30 start): the back boundary moves in 0.1 m per game second, down to 3 m from the centerline. A player behind it is pushed forward, not knocked out.
+- Roles on the Spark: `editor` (map builder page), `signs` (sign meshes and picture scaling), `rules` (clock, overtime, sudden death, snapshot fields), `ui` (end-of-match screen, clock in the HUD, field of view, key bindings), `loadtest` (`tools/loadtest.mjs`). The V100s review each branch before it is merged. Skins and the dive wait for Q-M2 and Q-M3.
+
 #### Phase 3: Classic Complete → **ALPHA** (Weeks 13–16)
 **Goal:** a complete Classic match loop, playable by students.
 - Rounds, revive-on-catch, the return queue, spectating, overtime, match end, and sudden death.

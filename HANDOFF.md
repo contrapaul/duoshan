@@ -2,6 +2,14 @@
 
 *Status as of 2026-10-21 (Phase 0 and 1 complete; Phase 2 next). Read this first, then `PROJECT_PLAN.md` (the source of truth for design and architecture) and `CLAUDE.md` (coding guidelines).*
 
+## 2026-11-30 (later): swarm round 1 launched
+
+- **Asked:** "proceed to direct the build". Owner chose a slim map builder reusing dart's editor modules (Q-M1).
+- **Built by the lead, all on `claude/vigilant-goodall-60nmx3`, not pushed:** `f08b0f1` fixes slice 2c (online inputs were never sent; see the plan's "Round 1 as run"); `c7e9a79` adds the map format `src/sim/map.ts` and map spawn points; `eadb5bf` adds `AGENTS.md`, `.swarm/preflight.sh`, `.swarm/ownership`, the new match fields and the sign stubs. `npm run check`: 66 tests green. `room-check` OK against a local Worker.
+- **Running:** five Inkling builders on the Spark in worktrees `../duoshan-<role>`: editor, rules, ui, signs, loadtest. Briefs in `.swarm/briefs/` (not committed). `swarm status` shows progress.
+- **Unverified:** online movement on screen (the browser check showed inputs flowing at about 30 a second, but the bots knocked the test player out before movement could be seen).
+- **Next:** check builders at 20 minutes (`swarm check <role>`), V100 review per branch, merge in order rules, signs, editor, ui, loadtest, then wire `?map=local:<id>` and the signs into the game (lead).
+
 ## 2026-11-30: new requests and a swarm build (plan only, no code)
 
 - **Asked:** review the repo and outline next steps for a swarm build on the DGX Spark and two V100s (method in `~/Documents/INKLING.md`). Then the owner added: a map builder (like dart's) where the owner sets spawn points and places images on wall signs, with arenas built there instead of by the development work; a dive with tumble recovery; a player model upgrade; a skin painter, with skins students unlock through play; and an experimental "publish map" feature for logged-in students.
