@@ -141,7 +141,20 @@ describe('ragdoll impacts', () => {
       const t = body.translation();
       start.set(name, new THREE.Vector3(t.x, t.y, t.z));
     }
-    for (let i = 0; i < 120; i++) world.step(1 / 60);
+    for (let i = 0; i < 120; i++) {
+      world.step(1 / 60);
+      if (i === 14) {
+        // 0.25 s after the hit, the head and both hands are further toward
+        // the thrower (+x) than the pelvis is: the jackknife shape.
+        const pelvis = r.bodies.get('pelvis')!.translation();
+        const head = r.bodies.get('head')!.translation();
+        const handR = r.bodies.get('handR')!.translation();
+        const handL = r.bodies.get('handL')!.translation();
+        expect(head.x, 'head toward thrower').toBeGreaterThan(pelvis.x);
+        expect(handR.x, 'handR toward thrower').toBeGreaterThan(pelvis.x);
+        expect(handL.x, 'handL toward thrower').toBeGreaterThan(pelvis.x);
+      }
+    }
 
     // Knees and elbows inside limits (relative rotation about the hinge z axis).
     for (const [parent, child, isKnee] of [['thighR', 'shinR', true], ['thighL', 'shinL', true], ['upperArmR', 'foreArmR', false], ['upperArmL', 'foreArmL', false]] as [PartName, PartName, boolean][]) {
