@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DuoShan Map Builder</title>
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <span class="title">DuoShan Map Builder</span>
+    <button id="btn-new">New</button>
+    <button id="btn-open">Open</button>
+    <button id="btn-save">Save</button>
+    <button id="btn-export">Export</button>
+    <button id="btn-import">Import</button>
+    <input id="file-input" type="file" accept=".json,.duoshan-map.json" hidden>
+    <input id="sign-input" type="file" accept="image/*" hidden>
+    <button id="btn-play">Play</button>
+    <button id="btn-help">Help</button>
+    <span class="spacer"></span>
+    <button id="btn-undo" title="Undo (Ctrl+Z)">Undo</button>
+    <button id="btn-redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
+    <button id="btn-snap" title="Snap to grid">Snap: on</button>
+    <button id="btn-delete" title="Delete selection (Del)">Delete</button>
+    <span id="counts" class="counts"></span>
+    <span id="status" class="status"></span>
+  </header>
+  <div id="main">
+    <aside id="palette">
+      <h2>Palette</h2>
+      <div class="pal-group">Box</div>
+      <button data-kind="wall">Wall</button>
+      <button data-kind="obstacle">Obstacle</button>
+      <button data-kind="bleacher">Bleachers</button>
+      <button data-kind="stage">Stage</button>
+      <div class="pal-group">Spawn</div>
+      <button data-spawn="0" class="spawn blue">Blue spawn</button>
+      <button data-spawn="1" class="spawn red">Red spawn</button>
+      <div class="pal-group">Sign</div>
+      <button id="pal-sign">Sign</button>
+    </aside>
+    <canvas id="view"></canvas>
+    <aside id="inspector">
+      <h2 id="inspector-title">Map</h2>
+      <div id="inspector-body"></div>
+    </aside>
+  </div>
+  <div id="help" class="hidden"></div>
+  <div id="dialog" class="hidden"></div>
+</div>
+<script type="module" src="./src/editor/main.ts"></script>
+</body>
+</html>

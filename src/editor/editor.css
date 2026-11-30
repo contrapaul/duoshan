@@ -1,0 +1,36 @@
+/* DuoShan map builder. Full window, dark-ish chrome. */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; background: #1b1f24; color: #e8e6df; overflow: hidden; }
+#app { display: flex; flex-direction: column; height: 100vh; }
+#topbar { display: flex; align-items: center; gap: 0.35rem; padding: 0.4rem 0.6rem; background: #12151a; border-bottom: 1px solid #2a313a; flex-wrap: wrap; }
+#topbar .title { font-weight: 700; margin-right: 0.75rem; }
+#topbar .spacer { flex: 1; }
+#topbar button, #palette button, #inspector button { background: #2a313a; color: #e8e6df; border: 1px solid #3a4552; border-radius: 6px; padding: 0.35rem 0.6rem; cursor: pointer; font-size: 0.85rem; }
+#topbar button:hover, #palette button:hover, #inspector button:hover { background: #37424f; }
+#topbar button:disabled { opacity: 0.4; cursor: default; }
+#topbar button:focus-visible, #palette button:focus-visible, #inspector button:focus-visible { outline: 2px solid #ffdd33; outline-offset: 1px; }
+.counts { color: #ffd766; font-size: 0.8rem; white-space: nowrap; }
+.status { color: #9fb0c0; font-size: 0.8rem; min-width: 8em; text-align: right; }
+#main { flex: 1; display: flex; min-height: 0; }
+#palette, #inspector { flex: 0 0 auto; }
+#view { flex: 1; min-width: 0; }
+#palette { width: 150px; background: #14181d; border-right: 1px solid #2a313a; padding: 0.5rem; display: flex; flex-direction: column; gap: 0.35rem; overflow-y: auto; }
+#palette h2, #inspector h2 { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; color: #8fa0b0; margin: 0.2rem 0 0.3rem; }
+.pal-group { font-size: 0.7rem; text-transform: uppercase; color: #6c7a88; margin-top: 0.5rem; letter-spacing: 0.08em; }
+button.spawn.blue { border-left: 4px solid #2a6fb0; }
+button.spawn.red { border-left: 4px solid #b03030; }
+#view { flex: 1; height: 100%; display: block; background: #9fb6c8; touch-action: none; cursor: crosshair; }
+#inspector { width: 240px; background: #14181d; border-left: 1px solid #2a313a; padding: 0.6rem; overflow-y: auto; }
+#inspector-body { display: flex; flex-direction: column; gap: 0.4rem; }
+#inspector label { font-size: 0.75rem; color: #9fb0c0; display: flex; flex-direction: column; gap: 0.15rem; }
+#inspector input, #inspector select { background: #0d1013; color: #e8e6df; border: 1px solid #3a4552; border-radius: 4px; padding: 0.3rem 0.4rem; font-size: 0.85rem; }
+#inspector .row { display: flex; gap: 0.35rem; }
+#inspector .row label { flex: 1; }
+#inspector button { align-self: flex-start; }
+#help, #dialog { position: fixed; top: 3.5rem; right: 0.6rem; max-width: 380px; background: #14181d; border: 1px solid #3a4552; border-radius: 8px; padding: 0.8rem; z-index: 10; font-size: 0.85rem; line-height: 1.45; box-shadow: 0 8px 30px rgba(0,0,0,0.5); }
+#help h3, #dialog h3 { margin: 0 0 0.4rem; font-size: 0.95rem; }
+#help.hidden, #dialog.hidden { display: none; }
+#help ul { margin: 0.3rem 0 0; padding-left: 1.2rem; }
+#help li, #dialog li { margin-bottom: 0.3rem; }
+#dialog.error { border-color: #b03030; }
+.muted { color: #8fa0b0; font-size: 0.75rem; }
