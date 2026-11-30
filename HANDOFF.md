@@ -2,6 +2,16 @@
 
 *Status as of 2026-10-21 (Phase 0 and 1 complete; Phase 2 next). Read this first, then `PROJECT_PLAN.md` (the source of truth for design and architecture) and `CLAUDE.md` (coding guidelines).*
 
+## 2026-11-30 (night): motion round (models, animation, ragdoll hits)
+
+- **Asked:** better player models, animations and ragdolls with constrained joints, built in looping passes with directed feedback; a feminine and a masculine build, both androgynous, same hitbox; exaggerated physics hits for every ball (fold on a chest hit, feet swept on a shin hit, bigger for speed and heavy); animations cut short by the ragdoll on a hit; cosmetics later.
+- **Merged on the base branch:** round 1 (rules: match clock, overtime, sudden death; ui: end screen, HUD clock, field of view, key bindings; signs; editor: map builder page) and the 2c fix. Map builder Play opens `/?map=local:<id>` in practice with the map's spawns and signs.
+- **Lead built:** `src/anim/skeleton.ts` (two builds, sockets for cosmetics), `src/anim/pose.ts` (pure pose contract, conventions pinned by tests), `src/render/impact.ts` + `RagdollWorld.spawnHit` (per-part hit contract), knockout events carry the ball velocity so standard balls throw bodies too, the view poses through `src/anim`. **Motion Lab** `lab.html` (dev only) and `tools/filmstrip.mjs`: PNG contact sheets of clips, both builds and hits by ball type and body part, headless. THROW_ANIM_S = 0.45.
+- **The loop:** builders (Spark) make a pass and look at their own sheets; the lead (and a V100 critic, which proved slow: about 30 min per critique) judges the sheets; the pass is merged; the worktree is reset onto the base; the builder's saved session is resumed with numbered notes (`.swarm/notes/<role>-<pass>.md`).
+- **Pass 1 merged** for anim, model and ragdoll. Pass 2 running with notes on: the overarm wind-up and follow-through, a real run cycle; readable but subtle builds, a neck, a nose; decisive fly-back on chest hits and no zombie sit-up.
+- **Not yet checked:** the sign seen in a live match (pointer lock blocks turning in the test browser); hits in a real match after pass 2; online maps (rooms still use Classic Gym).
+- **Open owner questions:** Q-M2 (dive rules), Q-M3 (skin format). The load test is paused: it exhausted this Mac's connections.
+
 ## 2026-11-30 (later): swarm round 1 launched
 
 - **Asked:** "proceed to direct the build". Owner chose a slim map builder reusing dart's editor modules (Q-M1).
