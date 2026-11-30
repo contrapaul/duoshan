@@ -72,8 +72,7 @@ export function createGame(opts: GameOptions): GameState {
     outCounter: 0, firstKoThisRound: false, events: [], ballTypes,
     dt: DT, timeScale: opts.fullSlow ? SLOWMO.scale : 1, slowT: 0, fullSlow: !!opts.fullSlow,
     targetTimer: SLOWMO.targetEvery, target: null,
-    // Slice 3 rules (match clock, overtime, sudden death) fill these in; stubs until then.
-    matchClock: 600, roundT: 0, backLine: arena.court.halfLength, suddenDeath: false,
+    matchClock: RULES.matchSeconds, roundT: 0, backLine: arena.court.halfLength, suddenDeath: false,
   };
   resetRound(state);
   return state;
@@ -187,12 +186,29 @@ export function step(state: GameState, inputs: readonly PlayerInput[]): SimEvent
   updateTimeScale(state);
   state.time += state.dt;
 
+  // §5.1 match clock: real time, never below 0. Slow motion must not stretch it.
+  if (state.phase === 'countdown' || state.phase === 'play' || state.phase === 'round_end') {
+    state.matchClock = Math.max(0, state.matchClock - DT);
+    if (state.matchClock <= 0 && !state.suddenDeath) {
+      if (state.score[0] !== state.score[1]) {
+        const winner = (state.score[0] > state.score[1] ? 0 : 1) as Team;
+        state.phase = 'match_end';
+        state.phaseT = RULES.roundEndPause;
+        state.events.push({ t: 'match_end', winner, reason: 'time' });
+      } else {
+        state.suddenDeath = true;
+      }
+    }
+  }
+
   if (state.phase === 'round_end' || state.phase === 'match_end') {
     state.phaseT -= DT;
     if (state.phaseT <= 0) {
       if (state.phase === 'match_end') {
         state.score = [0, 0];
         for (const p of state.players) { p.score = 0; p.kos = 0; p.catches = 0; p.blocks = 0; }
+        state.matchClock = RULES.matchSeconds;
+        state.suddenDeath = false;
       }
       state.round = state.phase === 'match_end' ? 1 : state.round + 1;
       resetRound(state);
@@ -204,6 +220,17 @@ export function step(state: GameState, inputs: readonly PlayerInput[]): SimEvent
     if (state.phaseT <= 0) {
       state.phase = 'play';
       state.events.push({ t: 'round_start', round: state.round });
+    }
+  }
+
+  if (state.phase === 'play') {
+    // §5.1 overtime: round game time shrinks the back line from overtimeStart.
+    state.roundT += state.dt;
+    const half = state.arena.court.halfLength;
+    if (state.roundT >= RULES.overtimeStart) {
+      state.backLine = Math.max(RULES.overtimeMinBackLine, half - RULES.overtimeShrinkRate * (state.roundT - RULES.overtimeStart));
+    } else {
+      state.backLine = half;
     }
   }
 
@@ -226,6 +253,7 @@ export function step(state: GameState, inputs: readonly PlayerInput[]): SimEvent
   if (playing) {
     collidePlayers(state);
     checkCenterline(state);
+    if (state.phase === 'play' && state.backLine < state.arena.court.halfLength) clampToBackLine(state);
   }
   updateBalls(state);
   if (state.phase === 'play') {
@@ -477,6 +505,19 @@ function collidePlayers(state: GameState): void {
   }
 }
 
+/** §5.1: a player behind the back line is pushed back, never a knockout. */
+function clampToBackLine(state: GameState): void {
+  for (const p of state.players) {
+    if (p.life === 'out') continue;
+    if (p.team === 0) {
+      if (p.pos.x < -state.backLine) { p.pos.x = -state.backLine; if (p.vel.x < 0) p.vel.x = 0; }
+    } else if (p.pos.x > state.backLine) {
+      p.pos.x = state.backLine;
+      if (p.vel.x > 0) p.vel.x = 0;
+    }
+  }
+}
+
 function checkCenterline(state: GameState): void {
   for (const p of state.players) {
     if (p.life === 'out') continue;
@@ -662,6 +703,12 @@ function knockOut(
   special.push(...extra);
   state.firstKoThisRound = true;
   state.events.push({ t: 'ko', player: p.id, by: byId, ball: ballId, cause, point, impulse, seed: nextInt(state.rng, 1 << 30), special });
+  // §5.1 sudden death: the next knockout of any player ends the match.
+  if (state.suddenDeath && (state.phase === 'play' || state.phase === 'round_end')) {
+    state.phase = 'match_end';
+    state.phaseT = RULES.roundEndPause;
+    state.events.push({ t: 'match_end', winner: (1 - p.team) as Team, reason: 'sudden_death' });
+  }
 }
 
 function updateRevive(state: GameState, p: Player): void {

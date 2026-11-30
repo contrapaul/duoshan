@@ -126,6 +126,14 @@ export const RULES = {
   countdown: 2,
   reviveDelay: 1.0,
   spawnProtection: 1.0,
+  /** Match length in real seconds (§5.1 match end). */
+  matchSeconds: 600,
+  /** Round game seconds before overtime shrink starts (§5.1 anti-stall). */
+  overtimeStart: 150,
+  /** Metres per game second the back line moves inward. */
+  overtimeShrinkRate: 0.1,
+  /** Minimum distance from the centerline to a team's back boundary. */
+  overtimeMinBackLine: 3,
 };
 
 /** In-match score (PROJECT_PLAN.md §6.1). */

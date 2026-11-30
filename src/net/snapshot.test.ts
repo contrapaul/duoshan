@@ -71,6 +71,22 @@ describe('snapshot codec', () => {
     expect(d2.target).toEqual({ x: -12.5, y: 4.2, z: 0, t: 42 });
   });
 
+  it('round-trips the match-rules header fields', () => {
+    const s = createGame({ seed: 21, teamSize: 3 });
+    s.matchClock = 456.7;
+    s.roundT = 163.25;
+    s.backLine = 5.42;
+    s.suddenDeath = true;
+    const d = decodeSnapshot(encodeSnapshot(s));
+    expect(d.matchClock).toBeCloseTo(456.7, 1);
+    expect(d.roundT).toBeCloseTo(163.3, 1);
+    expect(d.backLine).toBeCloseTo(5.42, 2);
+    expect(d.suddenDeath).toBe(true);
+    s.suddenDeath = false;
+    const d2 = decodeSnapshot(encodeSnapshot(s));
+    expect(d2.suddenDeath).toBe(false);
+  });
+
   it('applySnapshot writes the decoded state back into a client state container', () => {
     const server = createGame({ seed: 11, teamSize: 3 });
     // Let it run a moment so players move and timers tick down.
