@@ -37,9 +37,11 @@ const MAX_ANG = 14;
 const KNEE_LIMITS: [number, number] = [-2.4, 0];
 const ELBOW_LIMITS: [number, number] = [0, 2.5];
 /** Muscle tone (spherical joints): initial stiffness (torque N·m per rad), low floor, fade time (s). */
-const MUSCLE_INIT = 3.5;
-const MUSCLE_FLOOR = 0.45;
-const MUSCLE_FADE = 0.6;
+const MUSCLE_INIT = 0.4;
+const MUSCLE_FLOOR = MUSCLE_INIT * 0.08; // at most 8 percent of the start
+const MUSCLE_FADE = 0.45; // floored out by 0.45 s
+/** Muscles never push pelvis/torso up once they have touched the floor. */
+const FLOOR_THRESHOLD = 0.3;
 
 interface Muscle {
   parent: RAPIER.RigidBody;
@@ -47,6 +49,8 @@ interface Muscle {
   /** Relative rotation of child in parent's frame at spawn (the pose the tone holds). */
   spawnRel: THREE.Quaternion;
 }
+
+export type V3like = { x: number; y: number; z: number };
 
 export interface Ragdoll {
   bodies: Map<PartName, RAPIER.RigidBody>;
@@ -69,7 +73,7 @@ export class RagdollWorld {
     this.world.numSolverIterations = 8;
     const ground = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
     this.world.createCollider(
-      RAPIER.ColliderDesc.cuboid(40, 0.5, 40).setTranslation(0, -0.5, 0).setFriction(0.9).setCollisionGroups(WORLD_FILTER),
+      RAPIER.ColliderDesc.cuboid(40, 0.5, 40).setTranslation(0, -0.5, 0).setFriction(2.2).setCollisionGroups(WORLD_FILTER),
       ground,
     );
     for (const b of arena.boxes) {
@@ -101,7 +105,9 @@ export class RagdollWorld {
     const tmpS = new THREE.Vector3();
     let nearest: RAPIER.RigidBody | undefined;
     let nearestD = Infinity;
-    const spin = ((seed % 1000) / 1000 - 0.5) * 6;
+    const seedFrac = (seed % 1000) / 1000;
+    // Deterministic per-hit variation: a small vertical-axis spin and a small force change.
+    const spin = (seedFrac - 0.5) * 0.6;
     // Start the body clear of walls. Parts spawned inside a wall get shoved out
     // violently by the solver: that was the "massive flip" bug.
     const root = char.root.position;
@@ -123,7 +129,7 @@ export class RagdollWorld {
       const [w, h, d] = spec.size;
       this.world.createCollider(
         RAPIER.ColliderDesc.cuboid(w / 2, h / 2, d / 2).setMass(PART_MASS[spec.name])
-          .setFriction(0.8).setRestitution(0.1).setCollisionGroups(RAGDOLL_FILTER),
+          .setFriction(1.6).setRestitution(0.05).setCollisionGroups(RAGDOLL_FILTER),
         body,
       );
       bodies.set(spec.name, body);
@@ -166,8 +172,10 @@ export class RagdollWorld {
       joint.setContactsEnabled(false);
     }
     const target = nearest ?? bodies.get('torso')!;
-    const k = IMPULSE_SCALE;
+    const k = IMPULSE_SCALE * seedForce(seed);
     target.applyImpulse({ x: impulse.x * k, y: impulse.y * k, z: impulse.z * k }, true);
+    // Clamp the spawn impulses right away so the first solver tick starts bounded.
+    for (const body of bodies.values()) clampVelocity(body);
 
     // Detach meshes into world space; physics drives them from now on.
     for (const spec of char.specs) this.scene.attach(char.meshes[spec.name]);
@@ -191,9 +199,18 @@ export class RagdollWorld {
       const d = point.distanceTo(new THREE.Vector3(t.x, t.y, t.z));
       if (d < best) { best = d; part = name; }
     }
-    for (const [name, imp] of Object.entries(impactFor(hit, part)) as [PartName, { x: number; y: number; z: number }][]) {
-      r.bodies.get(name)?.applyImpulse(imp, true);
+    const force = seedForce(seed);
+    for (const [name, imp] of Object.entries(impactFor(hit, part)) as [PartName, V3like][]) {
+      r.bodies.get(name)?.applyImpulse({ x: imp.x * force, y: imp.y * force, z: imp.z * force }, true);
     }
+    for (const body of r.bodies.values()) clampVelocity(body);
+    // The body has to fly: the torso, head and pelvis all tumble back.
+    const tip = hit.ball === 'heavy' ? 4.5 : 4.5;
+    for (const name of ['torso', 'head', 'pelvis'] as PartName[]) {
+      const body = r.bodies.get(name);
+      if (body) body.setAngvel({ x: 0, y: 0, z: tip }, true);
+    }
+    for (const body of r.bodies.values()) clampVelocity(body);
     return r;
   }
 
@@ -219,6 +236,17 @@ export class RagdollWorld {
     this.world.step();
     for (const r of this.active) {
       r.age += dt;
+      const pelvis = r.bodies.get('pelvis');
+      if (pelvis) {
+        const q = r.bodies.get('torso')?.rotation();
+        const spinZ = q ? Math.atan2(2 * (q.z * q.w), 1 - 2 * (q.x * q.x + q.y * q.y + q.z * q.z)) : 0;
+        const p = pelvis.translation();
+        if (p.y <= 0.25 && Math.abs(spinZ) > 1.0) {
+          // A body lying down should settle, not skid for a second longer.
+          const v = pelvis.linvel();
+          pelvis.setLinvel({ x: v.x * 0.8, y: v.y, z: v.z * 0.8 }, true);
+        }
+      }
       for (const [name, body] of r.bodies) {
         clampVelocity(body);
         const m = r.char.meshes[name];
@@ -242,12 +270,20 @@ export class RagdollWorld {
     for (const r of this.active) {
       const fade = Math.max(0, 1 - r.age / MUSCLE_FADE);
       const k = MUSCLE_FLOOR + (MUSCLE_INIT - MUSCLE_FLOOR) * fade;
+      const pelvis = r.bodies.get('pelvis')!;
+      const torso = r.bodies.get('torso')!;
       const qa = new THREE.Quaternion();
       const qb = new THREE.Quaternion();
       const rel = new THREE.Quaternion();
       const err = new THREE.Quaternion();
       for (const m of r.muscles) {
         const a = m.parent, b = m.child;
+        // Never push pelvis or torso upward against gravity once it has touched the floor:
+        // a muscle on a body at floor level just holds the limbs, not the body.
+        if (a === pelvis || a === torso) {
+          const pa = a.translation();
+          if (pa.y <= FLOOR_THRESHOLD) continue;
+        }
         const ja = a.rotation();
         const jbb = b.rotation();
         qa.set(ja.x, ja.y, ja.z, ja.w);
@@ -278,6 +314,12 @@ export class RagdollWorld {
     }
     this.active.delete(r);
   }
+}
+
+/** Deterministic per-seed force variation: plus or minus 10 percent. */
+function seedForce(seed: number): number {
+  const f = (seed % 1000) / 1000;
+  return 0.9 + 0.2 * f;
 }
 
 /** Hard caps so no solver hiccup can ever turn into a flying, spinning body. */
