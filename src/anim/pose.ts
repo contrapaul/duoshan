@@ -60,7 +60,7 @@ export interface AnimInput {
 /** Per-character memory between frames (owned by the caller, mutated by computePose). */
 export interface AnimState {
   walkPhase: number;
-  /** Seconds left of the follow-through after a throw (set by the view on a throw event). */
+  /** Seconds left of the release and follow-through (the view sets THROW_ANIM_S on a throw event). */
   throwT: number;
   /** Seconds left of the catch-success squeeze (set on a catch event). */
   catchT: number;
@@ -68,6 +68,9 @@ export interface AnimState {
   lean: number;
   crouch: number;
 }
+
+/** How long the release and follow-through last: the view sets AnimState.throwT to this on a throw. */
+export const THROW_ANIM_S = 0.45;
 
 export function newAnimState(): AnimState {
   return { walkPhase: 0, throwT: 0, catchT: 0, lean: 0, crouch: 0 };

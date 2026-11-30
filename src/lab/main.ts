@@ -15,6 +15,7 @@ import type { RagdollWorld } from '../render/ragdoll';
 import type { ArenaDef } from '../sim/arena';
 import type { BallType } from '../sim/tuning';
 import { BALLS } from '../sim/tuning';
+import { THROW_ANIM_S } from '../anim/pose';
 
 const CELL = 320;
 const DT = 1 / 60;
@@ -31,8 +32,10 @@ export interface ClipSpec {
   frames?: number;
   cols?: number;
   view?: View;
-  /** Set AnimState.throwT at the start (0.25 plays a throw follow-through). */
+  /** Set AnimState.throwT at the start (THROW_ANIM_S plays a throw follow-through). */
   throwT?: number;
+  /** Seconds into the clip when the ball leaves the hand: action ends, holding ends, throwT starts (wind-up into release). */
+  releaseAt?: number;
   label?: string;
 }
 
@@ -159,7 +162,14 @@ function clipSheet(spec: ClipSpec): string {
   const frames: HTMLCanvasElement[] = [];
   const labels: string[] = [];
   let t = 0;
+  let released = false;
   const step = () => {
+    if (spec.releaseAt !== undefined && !released && t >= spec.releaseAt) {
+      released = true;
+      input.action = 'none';
+      input.holding = false;
+      st.throwT = THROW_ANIM_S;
+    }
     computeAndApply(c, st, input);
     if (spec.input?.actionT !== undefined) input.actionT += DT;
     t += DT;

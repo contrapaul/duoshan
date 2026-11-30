@@ -10,7 +10,7 @@ import { BALLS } from '../sim/tuning';
 import type { Ball, GameState, Player, SimEvent } from '../sim/types';
 import { applyPose, createCharacter, createFpArms, poseFpArms, setOutline, type Character, type FpArms } from './character';
 import { computePose } from '../anim/clips';
-import type { AnimInput } from '../anim/pose';
+import { THROW_ANIM_S, type AnimInput } from '../anim/pose';
 import type { Ragdoll, RagdollWorld } from './ragdoll';
 import { buildGym, createRenderer, type Quality } from './scene';
 
@@ -163,7 +163,7 @@ export class GameView {
         if (e.t === 'ko' && e.player === this.local) this.killCamYaw = p.yaw;
         this.ragdolls.set(e.player, { r, kind: e.t === 'ko' ? 'ko' : 'trip' });
       }
-      if (e.t === 'throw') this.chars[e.player]!.throwAnim = 0.25;
+      if (e.t === 'throw') this.chars[e.player]!.throwAnim = THROW_ANIM_S;
       if (e.t === 'catch') this.chars[e.player]!.anim.catchT = 0.3;
       if (e.t === 'dash') this.dashAt.set(e.player, state.time);
       if ((e.t === 'trip' || e.t === 'ko') && e.player === this.local) this.shakeT = 0.35;
