@@ -7,3 +7,4 @@ dist/
 .swarm/*
 !.swarm/preflight.sh
 !.swarm/ownership
+.playwright-cli/

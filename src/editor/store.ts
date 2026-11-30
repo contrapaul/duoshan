@@ -71,7 +71,7 @@ export interface ListedMap {
 /** Newest first. */
 export function listMaps(storage: StorageLike): ListedMap[] {
   const out: ListedMap[] = [];
-  let length = 0;
+  let length: number;
   try {
     length = storage.length;
   } catch {
