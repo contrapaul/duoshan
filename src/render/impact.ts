@@ -1,10 +1,10 @@
 /**
  * How hard a ball hit throws a body around (cosmetic; the referee already
  * decided the knockout). Owner's brief, 2026-11-30: every hit is exaggerated.
- * A standard ball folds a player around the hit (centre-of-mass hits fold
- * inward, arms and legs thrown forward as the body flies back a little; shin
- * hits sweep the feet out; head hits snap and flip). Speed and heavy balls
- * magnify it.
+ * A standard ball folds a player around the hit: a centre-of-mass hit is a
+ * jackknife, the hips and belly flying back while the head, hands, forearms,
+ * feet and shins are thrown toward the thrower; shin hits sweep the feet out;
+ * head hits snap and flip. Speed and heavy balls magnify it.
  *
  * Frozen contract (lead): `BallHit` and the `impactFor` signature. The
  * `ragdoll` role owns the numbers and the body of `impactFor`.
@@ -31,13 +31,9 @@ export type PartImpulses = Partial<Record<PartName, V3>>;
  * ball speed; the rest are N·s applied directly.
  */
 const PUSH = {
-  torso: 1.7, // torso/pelvis (centre of mass), pushed along the ball's path
+  torso: 3.0, // torso/pelvis (centre of mass), pushed along the ball's path
   torsoLift: 8.5, // up lift for torso and pelvis
-  limbOther: 0.25, // hands pushed the OTHER way (toward the thrower)
-  limbLift: 3.5, // hands up lift
-  footBack: 0.7, // feet pushed along the path (with the body)
-  footLift: 2.6, // feet up lift (a little hop backwards)
-  legBack: 0.3, // thighs/shins share the body's backward push
+  legBack: 0.3, // thighs share the body's backward push
   legLift: 2.0, // legs get a small lift as the body goes back
   head: 1.9, // head hit: head and torso snap back along the path
   headLift: 6.0,
@@ -57,7 +53,7 @@ const PUSH = {
 const BALL_SCALE: Record<BallType, { scale: number; lift: number }> = {
   standard: { scale: 1.0, lift: 1.0 },
   speed: { scale: 1.4, lift: 1.1 },
-  heavy: { scale: 2.0, lift: 1.4 },
+  heavy: { scale: 2.6, lift: 2.0 },
   bounce: { scale: 1.0, lift: 1.0 },
 };
 
@@ -83,8 +79,9 @@ function isLowHit(part: PartName): boolean {
 
 /**
  * Which parts get pushed, and how hard, for a hit on `part`. Standard balls set
- * the base: the body folds around the hit, arms and legs thrown forward. Heavy
- * and speed balls magnify the push and the lift.
+ * the base: a centre-of-mass hit is a jackknife. The forward-thrown parts
+ * (head, hands, forearms, feet, shins) leave via the fold pose in the ragdoll,
+ * not via impulses. Heavy and speed balls magnify the push and the lift.
  */
 export function impactFor(hit: BallHit, part: PartName): PartImpulses {
   const { scale, lift } = BALL_SCALE[hit.ball] ?? BALL_SCALE.standard;
@@ -95,35 +92,19 @@ export function impactFor(hit: BallHit, part: PartName): PartImpulses {
   const right = { x: dz, z: -dx };
 
   if (part === 'torso' || part === 'pelvis') {
-    // The whole player flies back: every part gets the push along the ball's
-    // path, and the torso and pelvis get a little more lift for the hop.
+    // A centre-of-mass hit: the body folds inward around the ball. Hips and
+    // belly go back along the ball's path (pelvis and torso); the head, hands,
+    // forearms, feet and shins are thrown FORWARD toward the thrower by the
+    // fold pose in ragdoll.ts, not by impulses here. Only the thighs share the
+    // backward push, so the legs fold at the hips.
     const back = along(speed * PUSH.torso * scale);
     back.y = PUSH.torsoLift * lift * scale;
     out.torso = { ...back };
     out.pelvis = { ...back };
-    const head = along(speed * PUSH.torso * 0.8 * scale);
-    head.y = PUSH.torsoLift * 1.1 * lift * scale;
-    out.head = { ...head };
-    const arms = along(speed * PUSH.torso * 0.5 * scale);
-    arms.y = PUSH.limbLift * lift * scale;
-    out.upperArmR = { ...arms };
-    out.upperArmL = { ...arms };
-    out.foreArmR = { ...arms };
-    out.foreArmL = { ...arms };
-    out.handR = { ...arms };
-    out.handL = { ...arms };
-    // Feet: along the path with the body, plus a stronger up lift: a little hop backwards.
-    const foot = along(speed * PUSH.footBack * scale);
-    foot.y = PUSH.footLift * lift * scale;
-    out.footR = { ...foot };
-    out.footL = { ...foot };
-    // Legs: a little of the same push so the body stays one piece.
     const legs = along(speed * PUSH.legBack * scale);
     legs.y = PUSH.legLift * lift * scale;
     out.thighR = { ...legs };
     out.thighL = { ...legs };
-    out.shinR = { ...legs };
-    out.shinL = { ...legs };
     return out;
   }
 

@@ -42,12 +42,28 @@ const MUSCLE_FLOOR = MUSCLE_INIT * 0.08; // at most 8 percent of the start
 const MUSCLE_FADE = 0.45; // floored out by 0.45 s
 /** Muscles never push pelvis/torso up once they have touched the floor. */
 const FLOOR_THRESHOLD = 0.3;
+/** Fold window for a centre-of-mass hit (s): the body jams into the fold pose first. */
+const FOLD_UNTIL = 0.35;
+/** Fold-pose targets (rad, about the parent's local z-axis): spine flexed forward, hips and shoulders reaching forward. */
+const FOLD_SPINE = -0.9;
+const FOLD_HIPS = 1.2;
+const FOLD_SHOULDERS = 1.3;
+/** Knee bend target for the fold window (rad, bent back). */
+const FOLD_KNEE = -0.6;
+/** Forward velocity (m/s) for head, hands, forearms, feet and shins on a fold hit. */
+const FOLD_FWD_VEL = 1.75;
+/** Parts thrown forward toward the thrower on a fold hit. */
+const FOLD_FORWARD_PARTS = ['head', 'handR', 'handL', 'foreArmR', 'foreArmL', 'footR', 'footL', 'shinR', 'shinL'] as PartName[];
 
 interface Muscle {
   parent: RAPIER.RigidBody;
   child: RAPIER.RigidBody;
   /** Relative rotation of child in parent's frame at spawn (the pose the tone holds). */
   spawnRel: THREE.Quaternion;
+  /** Fold-pose target, only for torso/pelvis hits. */
+  foldRel?: THREE.Quaternion;
+  /** Arm muscles go loose after the fade. */
+  isArm?: boolean;
 }
 
 export type V3like = { x: number; y: number; z: number };
@@ -57,6 +73,10 @@ export interface Ragdoll {
   char: Character;
   age: number;
   muscles: Muscle[];
+  /** Knee revolute joints (fold motor target, torso/pelvis hits only). */
+  knees: RAPIER.RevoluteImpulseJoint[];
+  /** Fold window, in seconds since spawn; undefined for non-fold hits. */
+  foldUntil?: number;
 }
 
 export class RagdollWorld {
@@ -73,7 +93,7 @@ export class RagdollWorld {
     this.world.numSolverIterations = 8;
     const ground = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
     this.world.createCollider(
-      RAPIER.ColliderDesc.cuboid(40, 0.5, 40).setTranslation(0, -0.5, 0).setFriction(2.2).setCollisionGroups(WORLD_FILTER),
+      RAPIER.ColliderDesc.cuboid(40, 0.5, 40).setTranslation(0, -0.5, 0).setFriction(1.6).setCollisionGroups(WORLD_FILTER),
       ground,
     );
     for (const b of arena.boxes) {
@@ -129,7 +149,7 @@ export class RagdollWorld {
       const [w, h, d] = spec.size;
       this.world.createCollider(
         RAPIER.ColliderDesc.cuboid(w / 2, h / 2, d / 2).setMass(PART_MASS[spec.name])
-          .setFriction(1.6).setRestitution(0.05).setCollisionGroups(RAGDOLL_FILTER),
+          .setFriction(1.3).setRestitution(0.05).setCollisionGroups(RAGDOLL_FILTER),
         body,
       );
       bodies.set(spec.name, body);
@@ -142,6 +162,7 @@ export class RagdollWorld {
     // limits; hands/feet stay welded; everything else is spherical with a
     // muscle-tone motor (see the Muscle list in the Ragdoll).
     const muscles: Muscle[] = [];
+    const knees: RAPIER.RevoluteImpulseJoint[] = [];
     for (const spec of char.specs) {
       if (!spec.parent) continue;
       const pivotWorld = char.pivots[spec.name].getWorldPosition(new THREE.Vector3());
@@ -158,6 +179,7 @@ export class RagdollWorld {
       } else if (isKnee) {
         joint = this.world.createImpulseJoint(RAPIER.JointData.revolute(la, lb, { x: 0, y: 0, z: 1 }), a, b, true);
         (joint as RAPIER.RevoluteImpulseJoint).setLimits(KNEE_LIMITS[0], KNEE_LIMITS[1]);
+        knees.push(joint as RAPIER.RevoluteImpulseJoint);
       } else if (isElbow) {
         joint = this.world.createImpulseJoint(RAPIER.JointData.revolute(la, lb, { x: 0, y: 0, z: 1 }), a, b, true);
         (joint as RAPIER.RevoluteImpulseJoint).setLimits(ELBOW_LIMITS[0], ELBOW_LIMITS[1]);
@@ -166,7 +188,20 @@ export class RagdollWorld {
         const qa = a.rotation(); const qb = b.rotation();
         const spawnRel = new THREE.Quaternion(qa.x, qa.y, qa.z, qa.w).invert()
           .multiply(new THREE.Quaternion(qb.x, qb.y, qb.z, qb.w));
-        muscles.push({ parent: a, child: b, spawnRel });
+        // Fold-pose targets (torso/pelvis hits only): the spine flexes forward,
+        // the hips and shoulders reach forward. The fold is in the parent's
+        // local frame around the lateral (z) axis.
+        let foldRel: THREE.Quaternion | undefined;
+        let isArm = false;
+        let foldAngle: number | undefined;
+        if (spec.parent === 'pelvis' && spec.name === 'torso') foldAngle = FOLD_SPINE;
+        else if (spec.parent === 'pelvis' && (spec.name === 'thighR' || spec.name === 'thighL')) foldAngle = FOLD_HIPS;
+        else if (spec.parent === 'torso' && (spec.name === 'upperArmR' || spec.name === 'upperArmL')) { foldAngle = FOLD_SHOULDERS; isArm = true; }
+        if (foldAngle !== undefined) {
+          const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), foldAngle);
+          foldRel = q.multiply(spawnRel.clone());
+        }
+        muscles.push({ parent: a, child: b, spawnRel, foldRel, isArm });
       }
       // Jointed neighbours must not collide (they are connected parts, not separate bodies).
       joint.setContactsEnabled(false);
@@ -179,7 +214,7 @@ export class RagdollWorld {
 
     // Detach meshes into world space; physics drives them from now on.
     for (const spec of char.specs) this.scene.attach(char.meshes[spec.name]);
-    const r: Ragdoll = { bodies, char, age: 0, muscles };
+    const r: Ragdoll = { bodies, char, age: 0, muscles, knees };
     this.active.add(r);
     return r;
   }
@@ -199,16 +234,45 @@ export class RagdollWorld {
       const d = point.distanceTo(new THREE.Vector3(t.x, t.y, t.z));
       if (d < best) { best = d; part = name; }
     }
+    const foldHit = part === 'torso' || part === 'pelvis';
     const force = seedForce(seed);
     for (const [name, imp] of Object.entries(impactFor(hit, part)) as [PartName, V3like][]) {
       r.bodies.get(name)?.applyImpulse({ x: imp.x * force, y: imp.y * force, z: imp.z * force }, true);
     }
     for (const body of r.bodies.values()) clampVelocity(body);
-    // The body has to fly: the torso, head and pelvis all tumble back.
-    const tip = hit.ball === 'heavy' ? 4.5 : 4.5;
-    for (const name of ['torso', 'head', 'pelvis'] as PartName[]) {
-      const body = r.bodies.get(name);
-      if (body) body.setAngvel({ x: 0, y: 0, z: tip }, true);
+    if (foldHit) {
+      // The jackknife: hips and belly fly back along the ball's path while the
+      // head, hands, forearms, feet and shins are thrown FORWARD toward the
+      // thrower, so the body makes a "<" that opens toward the thrower.
+      const speed = Math.hypot(hit.vel.x, hit.vel.z);
+      const fwdX = speed < 1e-4 ? -1 : -hit.vel.x / speed;
+      const fwdZ = speed < 1e-4 ? 0 : -hit.vel.z / speed;
+      const fwdVel = FOLD_FWD_VEL * (hit.ball === 'heavy' ? 1.3 : hit.ball === 'speed' ? 1.15 : 1.0);
+      const backX = -fwdX;
+      const backZ = -fwdZ;
+      for (const name of FOLD_FORWARD_PARTS) {
+        const b = r.bodies.get(name);
+        if (!b) continue;
+        const v = b.linvel();
+        b.setLinvel({ x: v.x + fwdX * fwdVel, y: v.y, z: v.z + fwdZ * fwdVel }, true);
+      }
+      r.foldUntil = FOLD_UNTIL;
+      // The hips and belly fly back along the ball's path: give the pelvis a
+      // dedicated backward velocity on top of the impulse.
+      const pelvis = r.bodies.get('pelvis');
+      if (pelvis) {
+        const v = pelvis.linvel();
+        const b = hit.ball === 'heavy' ? 4.5 : hit.ball === 'speed' ? 3.2 : 2.5;
+        pelvis.setLinvel({ x: v.x + backX * b, y: v.y, z: v.z + backZ * b }, true);
+      }
+    }
+    // Keep the backward flip on head hits only.
+    if (part === 'head') {
+      const tip = hit.ball === 'heavy' ? 4.5 : 4.5;
+      for (const name of ['torso', 'head', 'pelvis'] as PartName[]) {
+        const body = r.bodies.get(name);
+        if (body) body.setAngvel({ x: 0, y: 0, z: tip }, true);
+      }
     }
     for (const body of r.bodies.values()) clampVelocity(body);
     return r;
@@ -270,6 +334,7 @@ export class RagdollWorld {
     for (const r of this.active) {
       const fade = Math.max(0, 1 - r.age / MUSCLE_FADE);
       const k = MUSCLE_FLOOR + (MUSCLE_INIT - MUSCLE_FLOOR) * fade;
+      const foldWindow = r.foldUntil !== undefined && r.age < r.foldUntil;
       const pelvis = r.bodies.get('pelvis')!;
       const torso = r.bodies.get('torso')!;
       const qa = new THREE.Quaternion();
@@ -277,6 +342,8 @@ export class RagdollWorld {
       const rel = new THREE.Quaternion();
       const err = new THREE.Quaternion();
       for (const m of r.muscles) {
+        // Arm muscles go loose after the fade: the body settles flat or curled.
+        if (m.isArm && r.age >= MUSCLE_FADE) continue;
         const a = m.parent, b = m.child;
         // Never push pelvis or torso upward against gravity once it has touched the floor:
         // a muscle on a body at floor level just holds the limbs, not the body.
@@ -289,7 +356,10 @@ export class RagdollWorld {
         qa.set(ja.x, ja.y, ja.z, ja.w);
         qb.set(jbb.x, jbb.y, jbb.z, jbb.w);
         rel.copy(qa).invert().multiply(qb);
-        err.copy(m.spawnRel).multiply(rel.clone().invert());
+        // A centre-of-mass hit aims the tone at a FOLD pose for the first window,
+        // not at the spawn pose; after it, the fade falls back to the spawn pose.
+        const target = foldWindow && m.foldRel ? m.foldRel : m.spawnRel;
+        err.copy(target).multiply(rel.clone().invert());
         if (err.lengthSq() === 0) continue;
         const angle = 2 * Math.acos(Math.min(1, err.w));
         if (angle < 0.02) continue;
@@ -297,9 +367,14 @@ export class RagdollWorld {
         const len = axis.length();
         if (len < 1e-5) continue;
         axis.divideScalar(len);
-        // Torque back toward the spawn pose, in world space.
+        // Torque back toward the target pose, in world space.
         b.applyTorqueImpulse({ x: axis.x * angle * k, y: axis.y * angle * k, z: axis.z * angle * k }, true);
         a.applyTorqueImpulse({ x: -axis.x * angle * k * 0.5, y: -axis.y * angle * k * 0.5, z: -axis.z * angle * k * 0.5 }, true);
+      }
+      // Knees bend toward the fold pose too. Once the window is over the motor is free.
+      for (const knee of r.knees) {
+        if (foldWindow) knee.configureMotorPosition(FOLD_KNEE, 3.0, 1.5);
+        else knee.configureMotorPosition(0, 0, 0);
       }
     }
   }
