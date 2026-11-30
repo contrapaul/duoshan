@@ -12,6 +12,8 @@ html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; backgr
 .counts { color: #ffd766; font-size: 0.8rem; white-space: nowrap; }
 .status { color: #9fb0c0; font-size: 0.8rem; min-width: 8em; text-align: right; }
 #main { flex: 1; display: flex; min-height: 0; }
+#palette, #inspector { flex: 0 0 auto; }
+#view { flex: 1; min-width: 0; }
 #palette { width: 150px; background: #14181d; border-right: 1px solid #2a313a; padding: 0.5rem; display: flex; flex-direction: column; gap: 0.35rem; overflow-y: auto; }
 #palette h2, #inspector h2 { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; color: #8fa0b0; margin: 0.2rem 0 0.3rem; }
 .pal-group { font-size: 0.7rem; text-transform: uppercase; color: #6c7a88; margin-top: 0.5rem; letter-spacing: 0.08em; }

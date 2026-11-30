@@ -3,6 +3,7 @@
  * the local store and the file format together. All logic lives in doc.ts,
  * store.ts and files.ts; this file is DOM glue.
  */
+import './editor.css';
 import { MapEditor, newMap } from './doc';
 import { EditorView, type Picked } from './view';
 import { saveMap, listMaps, loadLocalMap } from './store';
@@ -23,6 +24,8 @@ const dialogEl = $('dialog');
 
 const editor = new MapEditor(newMap());
 const view = new EditorView(canvas);
+declare global { interface Window { __editor: MapEditor; __view: EditorView } }
+window.__editor = editor; window.__view = view;
 let selection: Picked = null;
 let autosaveTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -162,34 +165,34 @@ $('pal-sign').addEventListener('click', () => {
   pickImageAndMakeSign();
 });
 
-async function pickImageAndMakeSign() {
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = 'image/*';
-  input.onchange = async () => {
-    const file = input.files?.[0];
-    if (!file) return;
-    let dataUrl: string;
-    try {
-      dataUrl = await imageFileToDataUrl(file);
-    } catch (e) {
-      setStatus(`image failed: ${(e as Error).message}`);
-      return;
-    }
-    const before = new Set(Object.keys(editor.map.images));
-    const msg = editor.addImage(dataUrl);
-    if (msg) { setStatus(msg); return; }
-    const newKey = Object.keys(editor.map.images).find((k) => !before.has(k));
-    if (!newKey) return;
-    const msg2 = editor.addSign(newKey);
-    if (msg2) { setStatus(msg2); return; }
-    const sign = editor.map.signs[editor.map.signs.length - 1]!;
-    selection = { kind: 'sign', id: sign.id };
-    applySelection(selection);
-    renderInspector();
-  };
-  input.click();
+function pickImageAndMakeSign() {
+  $('sign-input').click();
 }
+
+$('sign-input').addEventListener('change', async (e) => {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  let dataUrl: string;
+  try {
+    dataUrl = await imageFileToDataUrl(file);
+  } catch (err) {
+    setStatus(`image failed: ${(err as Error).message}`);
+    return;
+  }
+  const before = new Set(Object.keys(editor.map.images));
+  const msg = editor.addImage(dataUrl);
+  if (msg) { setStatus(msg); return; }
+  const newKey = Object.keys(editor.map.images).find((k) => !before.has(k));
+  if (!newKey) return;
+  const msg2 = editor.addSign(newKey);
+  if (msg2) { setStatus(msg2); return; }
+  const sign = editor.map.signs[editor.map.signs.length - 1]!;
+  selection = { kind: 'sign', id: sign.id };
+  applySelection(selection);
+  renderInspector();
+});
 
 /* ------- top bar ------- */
 $('btn-new').addEventListener('click', () => {
@@ -203,6 +206,7 @@ $('btn-new').addEventListener('click', () => {
 });
 
 $('btn-open').addEventListener('click', () => {
+  helpEl.classList.add('hidden');
   showOpenDialog();
 });
 
@@ -426,10 +430,10 @@ function snapSignToWall(sign: SignDef) {
   for (const b of m.boxes) {
     if (b.kind !== 'wall') continue;
     const candidates = [
-      { dist: Math.abs(sign.x - b.max.x), x: b.max.x + 0.02, z: sign.z, nx: -1, nz: 0 },
-      { dist: Math.abs(b.min.x - sign.x), x: b.min.x - 0.02, z: sign.z, nx: 1, nz: 0 },
-      { dist: Math.abs(sign.z - b.max.z), x: sign.x, z: b.max.z + 0.02, nx: 0, nz: -1 },
-      { dist: Math.abs(b.min.z - sign.z), x: sign.x, z: b.min.z - 0.02, nx: 0, nz: 1 },
+      { dist: Math.abs(sign.x - b.max.x), x: b.max.x + 0.02, z: sign.z, nx: 1, nz: 0 },
+      { dist: Math.abs(b.min.x - sign.x), x: b.min.x - 0.02, z: sign.z, nx: -1, nz: 0 },
+      { dist: Math.abs(sign.z - b.max.z), x: sign.x, z: b.max.z + 0.02, nx: 0, nz: 1 },
+      { dist: Math.abs(b.min.z - sign.z), x: sign.x, z: b.min.z - 0.02, nx: 0, nz: -1 },
     ];
     for (const c of candidates) {
       if (!best || c.dist < best.dist) {
@@ -534,6 +538,8 @@ function showOpenDialog() {
   }
   dialogEl.appendChild(h);
   dialogEl.appendChild(ul);
+  const close = btn('Close', () => dialogEl.classList.add('hidden'));
+  dialogEl.appendChild(close);
   dialogEl.classList.remove('hidden');
 }
 

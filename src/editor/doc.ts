@@ -126,8 +126,11 @@ export class MapEditor {
     return this.snapping ? snap(v, GRID) : v;
   }
 
-  private sYaw(deg: number): number {
-    return this.snapping ? snap(deg, YAW_STEP) : deg;
+  private sYaw(rad: number): number {
+    // Yaw is stored in radians; snap in degrees.
+    const deg = (rad * 180) / Math.PI;
+    const snapped = this.snapping ? snap(deg, YAW_STEP) : deg;
+    return (snapped * Math.PI) / 180;
   }
 
   // Boxes

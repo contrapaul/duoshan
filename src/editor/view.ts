@@ -65,8 +65,8 @@ export class EditorView {
   }
 
   resetCamera() {
-    this.camera.position.set(-24, 18, 26);
-    this.look = { yaw: Math.atan2(0 - this.camera.position.x, 0 - this.camera.position.z), pitch: 0.6 };
+    this.camera.position.set(0, 36, 30);
+    this.look = { yaw: Math.PI, pitch: -0.55 };
   }
 
   private resize() {
