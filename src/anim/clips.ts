@@ -17,6 +17,15 @@ function mix(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
+// Skeleton numbers (src/anim/skeleton.ts): thigh 0.44 m, shin 0.42 m.
+const THIGH_L = 0.44;
+const SHIN_L = 0.42;
+
+/** How much a knee bent at (thigh, shin) shortens the leg's vertical reach. */
+function legShorten(thigh: number, shin: number): number {
+  return THIGH_L + SHIN_L - (Math.cos(thigh) * THIGH_L + Math.cos(thigh + shin) * SHIN_L);
+}
+
 export function computePose(st: AnimState, p: AnimInput): Pose {
   const out = restPose();
   st.walkPhase += p.speed * p.dt * 2.4;
@@ -35,7 +44,7 @@ export function computePose(st: AnimState, p: AnimInput): Pose {
   if (p.action === 'block') crouchT = Math.max(crouchT, 0.3);
   st.crouch = mix(st.crouch, crouchT, Math.min(1, p.dt * SMOOTH));
 
-  let leanT = p.sprinting ? -0.3 : -0.12 * k;
+  let leanT = p.sprinting ? -0.3 : -0.15 * k;
   if (p.crouching && !p.sliding) leanT = -0.38;
   if (p.sitting) leanT = -0.1;
   if (p.sliding) leanT = 0.85;
@@ -81,9 +90,9 @@ export function computePose(st: AnimState, p: AnimInput): Pose {
   }
 
   if (p.sliding) {
-    pelvisY = 0.34;
-    thighR = 1.5; thighL = 1.15;
-    shinR = -0.15; shinL = -0.55;
+    thighR = 1.2; thighL = 1.2;
+    shinR = -0.9; shinL = -0.9;
+    pelvisY = 0.95 - legShorten(1.2, -0.9);
     armR = 0.55; armL = -0.35; foreR = 0.25; foreL = 0.5;
     torsoYaw = 0;
   }
@@ -112,14 +121,14 @@ export function computePose(st: AnimState, p: AnimInput): Pose {
   if (p.dashT >= 0 && p.dashSide !== 0) {
     const d = Math.max(0, 1 - p.dashT / 0.35);
     const side = p.dashSide;
-    pelvisY -= 0.1 * d;
+    // Legs push off the same way, pelvis drop matches the bend so feet stay down.
+    thighR = 0.75 * d; thighL = 0.75 * d;
+    shinR = -0.9 * d; shinL = -0.9 * d;
+    pelvisY = 0.95 - legShorten(0.75 * d, -0.9 * d);
     pelvisZ = side * 0.2 * d;
-    thighR = side === 1 ? 0.9 : 0.35;
-    thighL = side === -1 ? 0.9 : 0.35;
-    shinR = -1.1; shinL = -0.9;
     armR = -0.6 * d; armL = -0.6 * d;
     foreR = 0.6; foreL = 0.6;
-    torsoTiltX += -side * 0.55 * d;
+    torsoTiltX += side * 0.55 * d;
     st.crouch = mix(st.crouch, 0.3 * d, Math.min(1, p.dt * SMOOTH));
     torsoYaw = 0;
   }
@@ -143,10 +152,14 @@ export function computePose(st: AnimState, p: AnimInput): Pose {
     foreR = mix(foreR, 0.35, w); foreL = mix(foreL, 0.35, w);
     handR = 'open'; handL = 'open';
     armTiltX = -0.15; armLTiltX = 0.15;
+    // Bent legs, pelvis computed from the bend so feet stay down.
+    thighR = mix(0, 0.55, w); thighL = mix(0, 0.55, w);
+    shinR = mix(0, -1.0, w); shinL = mix(0, -1.0, w);
+    pelvisY = 0.95 - legShorten(0.55 * w, -1.0 * w);
     if (st.catchT > 0) {
       const t = 1 - st.catchT / 0.3;
       const dip = Math.sin(t * Math.PI);
-      pelvisY -= 0.08 * dip;
+      pelvisY -= 0.06 * dip;
       armR = mix(armR, 1.0, dip); armL = mix(armL, 1.0, dip);
       foreR = mix(foreR, 1.2, dip); foreL = mix(foreL, 1.2, dip);
       st.crouch = mix(st.crouch, 0.45 + 0.2 * dip, Math.min(1, p.dt * SMOOTH));
@@ -160,6 +173,9 @@ export function computePose(st: AnimState, p: AnimInput): Pose {
     foreR = mix(foreR, 0.45, w); foreL = mix(foreL, 0.45, w);
     handR = 'grip'; handL = 'grip';
     armTiltX = -0.2; armLTiltX = 0.2;
+    thighR = mix(0, 0.55, w); thighL = mix(0, 0.55, w);
+    shinR = mix(0, -1.0, w); shinL = mix(0, -1.0, w);
+    pelvisY = 0.95 - legShorten(0.55 * w, -1.0 * w);
     st.lean = mix(st.lean, 0.12, Math.min(1, p.dt * SMOOTH));
   }
 
@@ -182,36 +198,44 @@ export function computePose(st: AnimState, p: AnimInput): Pose {
 
   if (st.throwT > 0) {
     const t = 1 - st.throwT / THROW_ANIM_S; // 0 at release, 1 at idle
-    if (t < 0.18) {
-      // Whip: torso y -0.6 to +0.6, lean to -0.45, arm -1.9 through +1.2.
-      const w = t / 0.18;
+    const whip = 0.18;
+    const holdEnd = 0.6;
+    if (t < whip) {
+      // Whip: over the top, torso y -0.6 to +0.6 through -PI, lean to -0.45.
+      const w = t / whip;
       torsoYaw = mix(-0.6, 0.6, w);
       st.lean = mix(st.lean, mix(0.22, -0.45, w), Math.min(1, p.dt * SMOOTH));
-      armR = mix(-2.5, 1.2, w);
-      foreR = mix(1.25, 0.1, w);
+      armR = mix(-2.5, 1.2 - 2 * Math.PI, w); // through -PI, over the top
+      // Forearm stays bent until the upper arm passes -PI, then snaps straight.
+      const pastTop = Math.max(0, Math.min(1, (-Math.PI - armR) / 0.6));
+      foreR = mix(1.6, 0.1, pastTop);
       handR = 'relaxed';
-    } else if (t < 0.6) {
+    } else if (t < holdEnd) {
       // Follow-through: arm across the body, weight onto the front leg.
-      const f = Math.min(1, (t - 0.18) / 0.12);
+      const f = Math.min(1, (t - whip) / 0.12);
       armTiltX = mix(-0.35, 0.5, f);
-      armR = mix(1.2, 0.4, f);
+      armR = mix(1.2 - 2 * Math.PI, 0.4, f); // continuous from the whip tail
       foreR = mix(0.1, 0.5, f);
       torsoYaw = mix(0.6, 0, f);
       st.lean = mix(st.lean, -0.45, Math.min(1, p.dt * SMOOTH));
       pelvisX = mix(pelvisX, 0.1, f);
       thighL = mix(thighL, 0.3, f); shinL = mix(shinL, -0.25, f);
-      thighR = mix(thighR, -0.5, f); shinR = mix(shinR, -1.2, f);
+      // Back-leg kick, short and low, then plant.
+      const kickT = (t - whip) * THROW_ANIM_S; // seconds into follow-through
+      const kick = Math.max(0, 1 - kickT / 0.15);
+      thighR = mix(thighR, -0.45 * kick, f);
+      shinR = mix(shinR, -0.9 * kick, f);
       handR = 'relaxed';
     } else {
       // Settle back to idle by t = 1.
-      const f = (t - 0.6) / 0.4;
+      const f = (t - holdEnd) / (1 - holdEnd);
       armTiltX = mix(0.5, 0, f);
       armR = mix(0.4, 0, f);
       foreR = mix(0.5, 0.15, f);
       torsoYaw = mix(0, 0, f);
       pelvisX = mix(0.1, 0, f);
       thighL = mix(0.3, 0, f); shinL = mix(-0.25, 0, f);
-      thighR = mix(-0.5, 0, f); shinR = mix(-1.2, 0, f);
+      thighR = mix(0, 0, f); shinR = mix(0, 0, f);
       st.lean = mix(st.lean, 0, Math.min(1, p.dt * SMOOTH));
       handR = 'relaxed';
     }
@@ -220,9 +244,9 @@ export function computePose(st: AnimState, p: AnimInput): Pose {
   if (p.action === 'pickup') {
     const t = Math.min(1, p.actionT / 0.3);
     const squat = Math.sin(Math.min(1, t) * Math.PI);
-    pelvisY -= 0.28 * squat;
     thighR = 1.15 * squat; thighL = 1.15 * squat;
     shinR = -1.3 * squat - 0.05; shinL = -1.3 * squat - 0.05;
+    pelvisY = 0.95 - legShorten(1.15 * squat, -1.3 * squat - 0.05);
     armR = mix(armR, 1.25, squat); armL = mix(armL, 1.25, squat);
     foreR = mix(foreR, 0.4, squat); foreL = mix(foreL, 0.4, squat);
     st.lean = mix(st.lean, -0.95 * squat, Math.min(1, p.dt * SMOOTH));
