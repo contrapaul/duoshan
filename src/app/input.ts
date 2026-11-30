@@ -1,10 +1,12 @@
 /** Keyboard + mouse (or trackpad) → PlayerInput. Pointer Lock for mouse look. */
 import type { PlayerInput } from '../sim/types';
+import { DEFAULT_BINDINGS, type Bindings } from './keys';
 
 export class LocalInput {
   yaw = 0;
   pitch = 0;
   sensitivity = 0.0022;
+  bindings: Bindings = { ...DEFAULT_BINDINGS };
   private keys = new Set<string>();
   private buttons = new Set<number>();
   onToggleView: () => void = () => {};
@@ -13,9 +15,9 @@ export class LocalInput {
   constructor(private canvas: HTMLCanvasElement) {
     window.addEventListener('keydown', (e) => {
       if (!this.locked) return;
-      if (e.code === 'KeyV' && !e.repeat) this.onToggleView();
+      if (e.code === this.bindings.toggleView && !e.repeat) this.onToggleView();
       this.keys.add(e.code);
-      if (e.code === 'Space' || e.code === 'Tab') e.preventDefault();
+      if (e.code === this.bindings.jump || e.code === this.bindings.scoreboard) e.preventDefault();
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     canvas.addEventListener('mousedown', (e) => {
@@ -48,19 +50,20 @@ export class LocalInput {
   }
 
   sample(): PlayerInput {
+    const b = this.bindings;
     const k = (c: string) => this.keys.has(c);
     return {
-      moveX: (k('KeyD') ? 1 : 0) - (k('KeyA') ? 1 : 0),
-      moveZ: (k('KeyW') ? 1 : 0) - (k('KeyS') ? 1 : 0),
+      moveX: (k(b.moveRight) ? 1 : 0) - (k(b.moveLeft) ? 1 : 0),
+      moveZ: (k(b.moveForward) ? 1 : 0) - (k(b.moveBack) ? 1 : 0),
       yaw: this.yaw,
       pitch: this.pitch,
-      sprint: k('ShiftLeft') || k('ShiftRight'),
-      crouch: k('KeyC'),
-      jump: k('Space'),
-      // Q is a second throw button (acts exactly like left click), for trackpad players.
-      primary: this.buttons.has(0) || k('KeyQ'),
-      secondary: this.buttons.has(2),
-      use: k('KeyE'),
+      sprint: k(b.sprint),
+      crouch: k(b.crouch),
+      jump: k(b.jump),
+      // Left mouse is the throw (with a ball); the bound key is a second throw button.
+      primary: this.buttons.has(0) || k(b.throw),
+      secondary: this.buttons.has(2) || k(b.block),
+      use: k(b.pickup),
     };
   }
 }

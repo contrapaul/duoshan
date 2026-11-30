@@ -60,6 +60,8 @@ export class GameView {
   /** Bleacher seats per team for knocked-out players (§9.4). */
   private seats: [Seat[], Seat[]];
   private local: number;
+  /** Red strips on the floor at the shrinking back lines (overtime). */
+  private backLineMeshes: [THREE.Mesh, THREE.Mesh];
 
   private constructor(canvas: HTMLCanvasElement, state: GameState, local: number, quality: Quality, rw: RagdollWorld, scene: THREE.Scene) {
     this.renderer = createRenderer(canvas, quality);
@@ -101,6 +103,21 @@ export class GameView {
     this.scene.add(this.camera);
     this.target = createTarget();
     this.scene.add(this.target);
+    const court = state.arena.court;
+    const stripGeo = new THREE.BoxGeometry(0.3, 0.08, court.halfWidth * 2);
+    const stripMat = new THREE.MeshBasicMaterial({ color: 0xff2d2d, transparent: true, opacity: 0.9 });
+    const backL = new THREE.Mesh(stripGeo, stripMat);
+    const backR = new THREE.Mesh(stripGeo, stripMat.clone());
+    backL.position.set(-court.halfLength, 0.04, 0);
+    backR.position.set(court.halfLength, 0.04, 0);
+    backL.visible = backR.visible = false;
+    this.scene.add(backL, backR);
+    this.backLineMeshes = [backL, backR];
+  }
+
+  setFov(deg: number): void {
+    this.camera.fov = deg;
+    this.camera.updateProjectionMatrix();
   }
 
   static async create(canvas: HTMLCanvasElement, state: GameState, local: number, quality: Quality): Promise<GameView> {
@@ -162,6 +179,11 @@ export class GameView {
     for (const p of state.players) this.drawPlayer(state, p, prev.players[p.id]!, alpha, dt, look, pred?.local);
     state.balls.forEach((b, i) => this.drawBall(b, prev.balls[i]!, alpha, state, pred?.balls?.[b.id]));
     this.placeCamera(state, local, prev.players[local.id]!, alpha, look, dt, pred?.local);
+    // Overtime: show each team's back line wherever the referee says it is.
+    const shrunk = state.backLine < state.arena.court.halfLength - 0.01;
+    const bl = this.backLineMeshes;
+    bl[0].visible = bl[1].visible = shrunk;
+    if (shrunk) { bl[0].position.x = -state.backLine; bl[1].position.x = state.backLine; }
     this.drawFpArms(state, local, dt);
     this.target.visible = !!state.target;
     if (state.target) {
@@ -238,7 +260,7 @@ export class GameView {
       c.root.updateMatrixWorld(true);
       m.position.copy(c.meshes.handR.localToWorld(new THREE.Vector3(0, -0.04, -(BALLS[b.type].radius + 0.02))));
     } else {
-      // Loose balls sit where the referee says — or where forward prediction
+      // Loose balls sit where the referee says, or where forward prediction
       // puts them in online mode (pos + vel × Δt, computed by the caller).
       m.position.set(pred ? pred.x : lerp(prev.x, b.pos.x, alpha), pred ? pred.y : lerp(prev.y, b.pos.y, alpha), pred ? pred.z : lerp(prev.z, b.pos.z, alpha));
     }

@@ -83,3 +83,27 @@ body.slowmo #hud::before { content: ''; position: absolute; inset: 0; background
 #recover { position: absolute; top: 67%; left: 50%; transform: translateX(-50%); width: 260px; text-align: center; font-weight: 800; letter-spacing: 1px; }
 #recover .bar { height: 8px; margin-top: 6px; }
 #recoverFill { height: 100%; width: 0; background: var(--accent); }
+
+#clock { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); text-align: center; font-weight: 800; line-height: 1.1; }
+#clock .time { font-size: 30px; letter-spacing: 1px; font-variant-numeric: tabular-nums; }
+#clock small { display: block; font-size: 12px; letter-spacing: 3px; color: var(--accent); font-weight: 800; }
+#clock.sd small { color: #ff5a5a; }
+#score { top: 58px; }
+
+/* Key bindings list in the menu */
+.keys { grid-column: 1 / -1; text-align: left; border-top: 1px solid #2c3444; padding-top: 10px; }
+.keys h3 { margin: 0 0 8px; font-size: 12px; letter-spacing: 2px; text-transform: uppercase; opacity: 0.7; }
+.keys .krow { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; padding: 3px 0; font-size: 13px; }
+.keys .key { display: inline-block; min-width: 86px; text-align: center; padding: 2px 8px; border: 1px solid #3a4456; border-bottom-width: 3px; border-radius: 6px; background: #1a2130; font-family: ui-monospace, monospace; font-size: 12px; }
+.keys button { font-size: 11px; letter-spacing: 1px; padding: 5px 12px; margin: 0; }
+.keys .regrow { margin-top: 8px; text-align: center; }
+
+/* End-of-match screen */
+.endpanel { max-width: 620px; }
+.endpanel h1 { font-size: 34px; letter-spacing: 2px; }
+.end-score { font-size: 22px; font-weight: 800; letter-spacing: 2px; }
+#end-table table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 12px 0 16px; }
+#end-table th { text-align: left; font-weight: 600; opacity: 0.6; padding: 3px 4px; }
+#end-table td { padding: 4px; border-top: 1px solid #2c3444; white-space: nowrap; }
+#end-table tr.me td { color: var(--accent); }
+#end-table tr.dim td { opacity: 0.5; }
