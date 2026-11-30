@@ -59,12 +59,12 @@ function play(name) {
       // offsets, exact total byte length.
       const np = v.getUint8(8);
       const nb = v.getUint8(9);
-      const hasTarget = v.getUint8(16) === 1;
-      const expected = 17 + (hasTarget ? 7 : 0) + np * 33 + nb * 14; // 14-byte ball block since slice 2c (velocity added)
+      const hasTarget = v.getUint8(23) === 1;
+      const expected = 24 + (hasTarget ? 7 : 0) + np * 33 + nb * 14; // 14-byte ball block since slice 2c (velocity added)
       if (ev.data.byteLength !== expected) {
         state.layoutErr = state.layoutErr ?? `${ev.data.byteLength} != ${expected}`;
       }
-      const base = 17 + (hasTarget ? 7 : 0);
+      const base = 24 + (hasTarget ? 7 : 0);
       for (let i = 0; i < np; i++) {
         if (v.getUint8(base + 33 * i) !== i) state.layoutErr = state.layoutErr ?? `player id at block ${i}`;
       }

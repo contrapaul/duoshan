@@ -162,6 +162,11 @@ function finish(
   const depth = sideDepth(state, p.team, p.pos.x, p.pos.z);
   if (depth < 1.2 && wish.x * sign < 0) wish = v3(0, 0, wish.z);
   if (depth < 0.8) wish = v3(sign, 0, wish.z);
+  // §5.1 back line: never walk past the (possibly shrunk) boundary.
+  const bl = state.backLine;
+  const backGap = sign === 1 ? bl - p.pos.x : p.pos.x + bl;
+  if (backGap < 0.6 && wish.x * sign > 0) wish = v3(0, 0, wish.z);
+  if (backGap < 0.3) wish = v3(sign * -1, 0, wish.z);
   // Steer along walls instead of running into them, and never sprint at one.
   const avoided = avoidWalls(state, p, wish);
   if (avoided) { wish = avoided; sprint = false; }
