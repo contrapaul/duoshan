@@ -1,0 +1,9 @@
+# Which role owns which paths, enforced by guard/swarm-guard.ts. Longest prefix wins.
+# Everything not listed (src/sim/map.ts, src/sim/arena.ts, worker/, package.json,
+# AGENTS.md, PROJECT_PLAN.md, HANDOFF.md) is the lead's: ask in docs/requests/<role>.md.
+editor:   editor.html, src/editor/, vite.config.ts, docs/editor.md
+signs:    src/render/signs.ts, src/render/signs.test.ts, src/editor/images.ts, src/editor/images.test.ts
+rules:    src/sim/game.ts, src/sim/tuning.ts, src/sim/types.ts, src/sim/game.test.ts, src/sim/rules.test.ts, src/net/snapshot.ts, src/net/snapshot.test.ts, src/bots/, tools/room-check.mjs
+ui:       index.html, src/app/, src/render/view.ts
+loadtest: tools/loadtest.mjs, docs/loadtest.md
+lead:     src/sim/map.ts, src/sim/map.test.ts, src/sim/arena.ts, src/sim/arena.test.ts, src/net/predict.ts, src/net/protocol.ts, worker/, package.json, package-lock.json, AGENTS.md, PROJECT_PLAN.md, HANDOFF.md, README.md, .swarm/

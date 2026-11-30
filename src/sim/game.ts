@@ -72,6 +72,8 @@ export function createGame(opts: GameOptions): GameState {
     outCounter: 0, firstKoThisRound: false, events: [], ballTypes,
     dt: DT, timeScale: opts.fullSlow ? SLOWMO.scale : 1, slowT: 0, fullSlow: !!opts.fullSlow,
     targetTimer: SLOWMO.targetEvery, target: null,
+    // Slice 3 rules (match clock, overtime, sudden death) fill these in; stubs until then.
+    matchClock: 600, roundT: 0, backLine: arena.court.halfLength, suddenDeath: false,
   };
   resetRound(state);
   return state;
@@ -122,6 +124,8 @@ export function resetRound(state: GameState): void {
     vel: v3(), state: 'rest', holder: -1, thrower: -1, throwerTeam: -1, hits: [], deflectedBy: -1, flags: [], near: [], dodged: [], bounces: 0, hist: [],
   }));
   state.firstKoThisRound = false;
+  state.roundT = 0;
+  state.backLine = state.arena.court.halfLength;
   state.outCounter = 0;
 }
 
@@ -691,7 +695,7 @@ function checkRoundEnd(state: GameState): void {
       state.events.push({ t: 'round_end', winner, score: [state.score[0], state.score[1]] });
       if (state.score[winner] >= RULES.roundsToWin) {
         state.phase = 'match_end';
-        state.events.push({ t: 'match_end', winner });
+        state.events.push({ t: 'match_end', winner, reason: 'rounds' });
       } else {
         state.phase = 'round_end';
       }

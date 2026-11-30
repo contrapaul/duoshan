@@ -125,7 +125,8 @@ export type SimEvent =
   | { t: 'dodge'; player: number; ball: number }
   | { t: 'round_start'; round: number }
   | { t: 'round_end'; winner: Team; score: [number, number] }
-  | { t: 'match_end'; winner: Team };
+  /** reason: first to RULES.roundsToWin, more round wins when the clock ran out, or the sudden-death knockout (§5.1). */
+  | { t: 'match_end'; winner: Team; reason: 'rounds' | 'time' | 'sudden_death' };
 
 export type Phase = 'countdown' | 'play' | 'round_end' | 'match_end';
 
@@ -155,4 +156,12 @@ export interface GameState {
   /** Real seconds of play until the next target appears. */
   targetTimer: number;
   target: { pos: Vec3; vz: number; t: number } | null;
+  /** Real seconds left on the match clock (§5.1, 10:00). Counts real time, so slow motion does not stretch it. */
+  matchClock: number;
+  /** Game seconds the current round has been in play. Overtime starts at 2:30 (§5.1). */
+  roundT: number;
+  /** Metres from the centerline to each team's back boundary. court.halfLength until overtime shrinks it. */
+  backLine: number;
+  /** The clock ran out with round wins tied: the next knockout by either side ends the match. */
+  suddenDeath: boolean;
 }
