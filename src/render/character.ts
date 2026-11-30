@@ -7,6 +7,7 @@
  * yaw convention; group.rotation.y = yaw).
  */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 import { computePose } from '../anim/clips';
 import { newAnimState, type AnimState, type HandPose, type Pose } from '../anim/pose';
@@ -48,6 +49,58 @@ function geo(size: [number, number, number]): THREE.BoxGeometry {
   let g = boxGeo.get(k);
   if (!g) boxGeo.set(k, (g = new THREE.BoxGeometry(...size)));
   return g;
+}
+
+/** Cosmetic child boxes added to a part mesh (kept within 2 cm of the part box). */
+function partChildBoxes(spec: PartSpec, body: BodyType): { size: [number, number, number]; pos: [number, number, number] }[] {
+  const [w, h, d] = spec.size;
+  const children: { size: [number, number, number]; pos: [number, number, number] }[] = [];
+  if (spec.name === 'torso') {
+    const plateD = body === 'masc' ? d * 0.82 : d * 0.78;
+    children.push({ size: [0.03, h * 0.68, plateD], pos: [w / 2 + 0.001, 0.02, 0] });
+  } else if (spec.name === 'head') {
+    children.push({ size: [0.02, 0.06, 0.05], pos: [w / 2 + 0.004, -0.02, 0] }); // nose
+    const jawD = body === 'masc' ? 0.21 : 0.17;
+    children.push({ size: [0.08, 0.05, jawD], pos: [w / 2 - 0.06, -h / 2 + 0.025, 0] }); // jaw
+  } else if (spec.name === 'pelvis') {
+    children.push({ size: [w + 0.02, 0.15, d + 0.03], pos: [0, -0.03, 0] }); // hips
+  } else if (spec.name === 'upperArmR' || spec.name === 'upperArmL') {
+    children.push({ size: [d + 0.03, 0.1, d + 0.03], pos: [0, h / 2 - 0.04, 0] }); // shoulder cap
+  } else if (spec.name === 'handR' || spec.name === 'handL') {
+    children.push({ size: [w * 0.9, 0.035, d + 0.01], pos: [0, h / 2 - 0.005, 0] }); // knuckles
+  }
+  return children;
+}
+
+/** Merge the part box with cosmetic child boxes into one geometry (one draw call). */
+export function partGeometry(spec: PartSpec, body: BodyType): THREE.BufferGeometry {
+  const geoms: THREE.BufferGeometry[] = [new THREE.BoxGeometry(...spec.size)];
+  for (const c of partChildBoxes(spec, body)) {
+    const g = new THREE.BoxGeometry(...c.size);
+    g.translate(...c.pos);
+    geoms.push(g);
+  }
+  const merged = mergeGeometries(geoms)!;
+  for (const g of geoms) g.dispose();
+  return merged;
+}
+
+/** Rough triangle count per character of one build (outline redraws the same geometry). */
+export function triangleEstimate(body: BodyType): number {
+  let tris = 0;
+  for (const spec of partSpecs(body)) {
+    const g = partGeometry(spec, body);
+    tris += (g.index ? g.index.count : (g.getAttribute('position')?.count ?? 0)) / 3 * 2; // mesh + outline
+    g.dispose();
+  }
+  tris += 24; // eyes (two boxes)
+  tris += 2 * (4 * 12); // per hand: finger + thumb, each with outline (12 tris per box)
+  return tris;
+}
+
+/** Pure headless estimate: parts + outlines + eyes + hand fingers, both builds summed per caller. */
+export function drawCallEstimate(): number {
+  return 15 + 15 + 1 + 2 * (2 + 2); // parts, outlines, eyes, two hands (mesh+outline)
 }
 
 export interface Character {
@@ -138,11 +191,12 @@ export function createCharacter(seed: number, outlineColor: number, body?: BodyT
     const pivot = new THREE.Group();
     pivot.position.set(...s.pivot);
     (s.parent ? pivots[s.parent] : root).add(pivot);
-    const mesh = new THREE.Mesh(geo(s.size), mat(s.color));
+    const partGeo = partGeometry(s, body);
+    const mesh = new THREE.Mesh(partGeo, mat(s.color));
     mesh.position.set(...s.offset);
     mesh.castShadow = true;
     pivot.add(mesh);
-    const outline = new THREE.Mesh(geo(s.size), outlineMat);
+    const outline = new THREE.Mesh(partGeo, outlineMat);
     outline.scale.setScalar(1.12);
     mesh.add(outline);
     outlines.push(outline);
@@ -152,13 +206,16 @@ export function createCharacter(seed: number, outlineColor: number, body?: BodyT
   }
   const handR = addFingers(meshes.handR, 1, mat('skin'), outlineMat, outlines);
   const handL = addFingers(meshes.handL, -1, mat('skin'), outlineMat, outlines);
-  // Eyes.
+  // Eyes, merged into one mesh.
   const eyeMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
-  for (const z of [-0.055, 0.055]) {
-    const eye = new THREE.Mesh(geo([0.02, 0.04, 0.04]), eyeMat);
-    eye.position.set(0.13, 0.03, z);
-    meshes.head.add(eye);
-  }
+  const headSpec = SPECS.find((x) => x.name === 'head')!;
+  const eyeGeos = [-0.055, 0.055].map((z) => {
+    const g = new THREE.BoxGeometry(0.02, 0.04, 0.04);
+    g.translate(headSpec.size[0] / 2 + 0.005, 0.03, z);
+    return g;
+  });
+  const eyes = new THREE.Mesh(mergeGeometries(eyeGeos)!, eyeMat);
+  meshes.head.add(eyes);
   return {
     root, pivots, meshes, outlines, restore,
     fingers: { R: handR.fingers, L: handL.fingers }, thumbs: { R: handR.thumb, L: handL.thumb },
