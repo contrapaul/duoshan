@@ -47,20 +47,27 @@ const boxGeo = new Map<string, THREE.BoxGeometry>();
 function geo(size: [number, number, number]): THREE.BoxGeometry {
   const k = size.join(',');
   let g = boxGeo.get(k);
-  if (!g) boxGeo.set(k, (g = new THREE.BoxGeometry(...size)));
+  if (!g) {
+    g = new THREE.BoxGeometry(...size);
+    // Fingers and thumbs share the skin material, which uses vertex colors.
+    setVertexColor(g, [1, 1, 1]);
+    boxGeo.set(k, g);
+  }
   return g;
 }
 
-/** Cosmetic child boxes added to a part mesh (kept within 2 cm of the part box). */
-function partChildBoxes(spec: PartSpec, body: BodyType): { size: [number, number, number]; pos: [number, number, number] }[] {
+/** Cosmetic child boxes added to a part mesh (kept within 2 cm of the part box). `rgb` is a vertex-color tint. */
+function partChildBoxes(spec: PartSpec, body: BodyType): { size: [number, number, number]; pos: [number, number, number]; rgb?: [number, number, number] }[] {
   const [w, h, d] = spec.size;
-  const children: { size: [number, number, number]; pos: [number, number, number] }[] = [];
+  const children: { size: [number, number, number]; pos: [number, number, number]; rgb?: [number, number, number] }[] = [];
   if (spec.name === 'torso') {
     if (body === 'fem') {
       children.push({ size: [0.23, 0.24, 0.36], pos: [0, 0.1, 0] }); // chest
-      children.push({ size: [0.21, 0.24, 0.31], pos: [0, -0.09, 0] }); // waist taper
+      children.push({ size: [0.21, 0.24, 0.29], pos: [0, -0.09, 0] }); // waist taper
+    } else {
+      children.push({ size: [0.25, 0.22, 0.43], pos: [0, 0.11, 0] }); // chest block
+      children.push({ size: [0.24, 0.2, 0.38], pos: [0, -0.1, 0] }); // slight V: waist
     }
-    // masc: straight torso, no children
   } else if (spec.name === 'head') {
     children.push({ size: [0.035, 0.035, 0.035], pos: [w / 2, -0.02, 0] }); // nose
     const neck = body === 'fem' ? 0.085 : 0.11;
@@ -68,40 +75,41 @@ function partChildBoxes(spec: PartSpec, body: BodyType): { size: [number, number
     if (body === 'masc') {
       children.push({ size: [0.1, 0.05, 0.27], pos: [w / 2 - 0.07, -h / 2 + 0.05, 0] }); // squarer jaw
     }
+    for (const z of [-0.05, 0.05]) {
+      children.push({ size: [0.03, 0.045, 0.035], pos: [w / 2 + 0.002, 0.02, z], rgb: [0.12, 0.12, 0.12] }); // eye
+      children.push({ size: [0.01, 0.01, 0.01], pos: [w / 2 + 0.012, 0.034, z], rgb: [1.7, 1.7, 1.7] }); // highlight
+      children.push({ size: [0.006, 0.012, 0.045], pos: [w / 2 + 0.004, 0.055, z], rgb: [0.45, 0.45, 0.45] }); // brow
+    }
   } else if (spec.name === 'pelvis') {
     children.push({ size: [w + 0.02, 0.15, d], pos: [0, -0.03, 0] }); // hips
+  } else if (spec.name === 'thighR' || spec.name === 'thighL') {
+    children.push({ size: [w + 0.01, 0.02, d + 0.01], pos: [0, -h / 2 + 0.01, 0], rgb: [1.5, 1.5, 1.5] }); // hem
   } else if (spec.name === 'handR' || spec.name === 'handL') {
     children.push({ size: [w * 0.9, 0.04, d + 0.008], pos: [0, h / 2 - 0.008, 0] }); // knuckles
   } else if (spec.name === 'footR' || spec.name === 'footL') {
-    children.push({ size: [w, 0.028, d], pos: [0, -h / 2 + 0.012, 0] }); // sole strip
+    children.push({ size: [w, 0.028, d], pos: [0, -h / 2 + 0.012, 0], rgb: [0.14, 0.14, 0.16] }); // sole strip
   }
   return children;
 }
 
-/** Merge the part box with cosmetic child boxes into one geometry (one draw call). Feet get a dark sole. */
+/** Merge the part box with cosmetic child boxes into one geometry (one draw call). Skin, shorts and feet carry vertex colors. */
 export function partGeometry(spec: PartSpec, body: BodyType): THREE.BufferGeometry {
-  const useSole = spec.name === 'footR' || spec.name === 'footL';
+  const colored = spec.color === 'skin' || spec.color === 'shorts' || spec.name === 'footR' || spec.name === 'footL';
   const geoms: THREE.BufferGeometry[] = [new THREE.BoxGeometry(...spec.size)];
+  setVertexColor(geoms[0]!, [1, 1, 1]);
   for (const c of partChildBoxes(spec, body)) {
     const g = new THREE.BoxGeometry(...c.size);
     g.translate(...c.pos);
-    if (useSole && c.size[1] < spec.size[1]) setVertexColor(g, SOLE_TINT); // tag sole child
+    setVertexColor(g, c.rgb ?? [1, 1, 1]);
     geoms.push(g);
-  }
-  if (useSole) {
-    // The foot box itself gets white vertex colors so the merged geometry is uniform.
-    setVertexColor(geoms[0]!, [1, 1, 1]);
-    // Merge and return; foot material needs vertexColors.
-    const merged = mergeGeometries(geoms)!;
-    for (const g of geoms) g.dispose();
-    return merged;
   }
   const merged = mergeGeometries(geoms)!;
   for (const g of geoms) g.dispose();
+  void colored;
   return merged;
 }
 
-/** Vertex colors on a geometry (white shoe, dark sole). */
+/** Vertex colors on a geometry (white default, tinted or dark/bright accents). */
 function setVertexColor(g: THREE.BufferGeometry, rgb: [number, number, number]): void {
   const pos = g.getAttribute('position')!;
   const colors = new Float32Array(pos.count * 3);
@@ -113,8 +121,6 @@ function setVertexColor(g: THREE.BufferGeometry, rgb: [number, number, number]):
   g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 }
 
-const SOLE_TINT: [number, number, number] = [0.14, 0.14, 0.16];
-
 /** Rough triangle count per character of one build (outline redraws the same geometry). */
 export function triangleEstimate(body: BodyType): number {
   let tris = 0;
@@ -123,14 +129,13 @@ export function triangleEstimate(body: BodyType): number {
     tris += (g.index ? g.index.count : (g.getAttribute('position')?.count ?? 0)) / 3 * 2; // mesh + outline
     g.dispose();
   }
-  tris += 36; // eyes (two boxes + brow strip)
   tris += 2 * (4 * 12); // per hand: finger + thumb, each with outline (12 tris per box)
   return tris;
 }
 
-/** Pure headless estimate: parts + outlines + eyes + hand fingers, both builds summed per caller. */
+/** Pure headless estimate: parts + outlines + hand fingers, per character. */
 export function drawCallEstimate(): number {
-  return 15 + 15 + 1 + 2 * (2 + 2); // parts, outlines, eyes, two hands (mesh+outline)
+  return 15 + 15 + 2 * (2 + 2); // parts, outlines, two hands (mesh+outline)
 }
 
 export interface Character {
@@ -207,8 +212,8 @@ export function createCharacter(seed: number, outlineColor: number, body?: BodyT
   const mats = new Map<ColorKey, THREE.MeshLambertMaterial>();
   const mat = (k: ColorKey) => {
     let m = mats.get(k);
-    // Feet carry vertex colors: white shoe above, dark sole below (merged child).
-    if (!m) mats.set(k, (m = new THREE.MeshLambertMaterial({ color: colors[k], map: voxelTexture(), vertexColors: k === 'shoe' })));
+    // Every part merges child boxes with vertex colors (skin, shorts, jersey, feet).
+    if (!m) mats.set(k, (m = new THREE.MeshLambertMaterial({ color: colors[k], map: voxelTexture(), vertexColors: true })));
     return m;
   };
   const outlineMat = new THREE.MeshBasicMaterial({ color: outlineColor, side: THREE.BackSide });
@@ -237,19 +242,6 @@ export function createCharacter(seed: number, outlineColor: number, body?: BodyT
   }
   const handR = addFingers(meshes.handR, 1, mat('skin'), outlineMat, outlines);
   const handL = addFingers(meshes.handL, -1, mat('skin'), outlineMat, outlines);
-  // Eyes + dark brow strip, merged into one mesh.
-  const eyeMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
-  const headSpec = SPECS.find((x) => x.name === 'head')!;
-  const eyeGeos = [-0.055, 0.055].map((z) => {
-    const g = new THREE.BoxGeometry(0.02, 0.04, 0.04);
-    g.translate(headSpec.size[0] / 2 + 0.008, 0.03, z);
-    return g;
-  });
-  const brow = new THREE.BoxGeometry(0.008, 0.025, 0.16);
-  brow.translate(headSpec.size[0] / 2 + 0.005, 0.085, 0);
-  eyeGeos.push(brow);
-  const eyes = new THREE.Mesh(mergeGeometries(eyeGeos)!, eyeMat);
-  meshes.head.add(eyes);
   return {
     root, pivots, meshes, outlines, restore,
     fingers: { R: handR.fingers, L: handL.fingers }, thumbs: { R: handR.thumb, L: handL.thumb },
