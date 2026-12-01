@@ -1,8 +1,9 @@
 /**
  * Online match session (Phase 2b): one WebSocket to the GameRoom referee.
- * The browser never steps the sim — it sends one input sample per render frame
- * (~60 Hz, Phase 2c) and renders the referee's 30 Hz snapshots into its local
- * state container. Reconnect arrives in Phase 2d.
+ * It sends one input sample per render frame and receives the referee's 30 Hz
+ * snapshots. The frame loop (main.ts) predicts only your own movement and
+ * draws everything else from a snapshot buffer (src/net). Reconnect arrives
+ * in Phase 2d.
  */
 import { encodeInput, type RoomClientMsg, type RoomServerMsg } from '../net/protocol';
 import { decodeSnapshot, type Snapshot } from '../net/snapshot';

@@ -87,7 +87,7 @@ export class GameRoom extends DurableObject<RoomEnv> {
           }
         }
       } catch (err) {
-        // A malformed packet must not kill the room — drop it and move on.
+        // A malformed packet must not kill the room: drop it and move on.
         console.error(`room ${this.ctx.id.name} bad message`, err);
       }
     });

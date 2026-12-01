@@ -89,7 +89,7 @@ export function withLatched(input: PlayerInput, l: Latched): PlayerInput {
 
 export function decodeInput(buf: ArrayBuffer | Uint8Array): { seq: number; input: PlayerInput } {
   // Runtimes deliver binary WS data as either an ArrayBuffer (production)
-  // or a Uint8Array (miniflare local) — normalize to a DataView.
+  // or a Uint8Array (miniflare local): normalize to a DataView.
   const v = buf instanceof ArrayBuffer
     ? new DataView(buf)
     : new DataView(buf.buffer, buf.byteOffset, buf.byteLength);

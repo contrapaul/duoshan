@@ -1,6 +1,17 @@
-# DuoShan — Session Handoff
+# DuoShan: Session Handoff
 
 *Status as of 2026-10-21 (Phase 0 and 1 complete; Phase 2 next). Read this first, then `PROJECT_PLAN.md` (the source of truth for design and architecture) and `CLAUDE.md` (coding guidelines).*
+
+## 2026-12-01: play-test 1 fixes (online smoothness, movement feel, strafe)
+
+- **Asked (owner play-test of the pushed build):** strafing leads with the hip; movement still robotic and feels slower; ragdoll hits good; check left click picks up with empty hands; multiplayer is a slideshow (positions snap 2 to 3 times a second); remove the play instructions shown in a match; 2 per side online for testing; use the Spark and V100s.
+- **Measured:** the live server sends about 28 snapshots a second, but 1 in 10 arrives over 70 ms late and the worst was 290 ms. The old client drew each snapshot as it landed (freeze, then jump), and predicted your own player only 0.1 s ahead of the last snapshot, so you snapped back every snapshot.
+- **Built (lead), `778f051`:** `src/net/interp.ts` snapshot buffer (others and balls drawn in the past by an adaptive 50 to 300 ms delay; drawn time never skips; events wait for it); `src/net/predict.ts` client prediction through the sim's own `stepOwnMovement`, with an input ack per human in each snapshot and replay of unacknowledged inputs, corrections faded out; the referee holds a click that starts and ends between ticks for one tick, so no click is lost; the client now sets ball holders; online rooms are 2 per side (`ONLINE_TEAM_SIZE`, directory default 2); HUD instruction text removed (empty-hands hint, view hint, long knocked-out line). `room-check` updated and OK on a local Worker.
+- **Left click pickup:** already worked in the sim (new test); online clicks could be lost between ticks, fixed by the latching above.
+- **Movement feel:** new `feel` role (Spark) built `src/render/camfeel.ts` (distance-based step bob, sprint FOV +8 and dip, speed FOV, landing dip with spring, strafe and dash roll, slide), wired into the camera by the lead (roll sign fixed in the view). Its tuning proposal applied in `a41be77`: run 5.0 m/s (was 4.5), acceleration 60 (was 40), separate stop 70.
+- **Strafe:** cause in `clips.ts`: the hips slide 22 cm to the travel side, the chest leans away, and the legs swing on the forward axis. Anim pass 4 notes in `.swarm/notes/anim-4.md` (side-step shuffle, hips under shoulders). New filmstrip presets `strafe-right` and `diagonal`.
+- **Found, not fixed:** 5v5 bot rounds on Full Court fail to end within 4 minutes for about 1 seed in 4, with the old tuning as well. The guard test now checks ten seeds.
+- **Not yet checked:** smoothness from Shenzhen against the deployed Worker (needs `npm run deploy` and two machines); the camera feel on a real screen (pointer lock blocks the test browser, so movement was driven by a faked lock).
 
 ## 2026-11-30 (night): motion round (models, animation, ragdoll hits)
 
@@ -67,7 +78,7 @@ DuoShan is a browser-based multiplayer dodgeball game (first person, voxel chara
 | Phase | Status |
 |---|---|
 | 0 Foundations | ✅ Done (2026-10-21). S1 fps passed on M1 Air (owner: "perfectly acceptable"), S2 latency passed (68 ms median from Shenzhen). |
-| 1 Offline feel prototype | ✅ Done (2026-10-21). Well beyond the plan (two playtest rounds incorporated); students enjoy it and ask to play again — exit criterion met. |
+| 1 Offline feel prototype | ✅ Done (2026-10-21). Well beyond the plan (two playtest rounds incorporated); students enjoy it and ask to play again; exit criterion met. |
 | 2 Networked core (GameRoom DO, prediction, room codes, Quick Play, reconnect, join-in-progress) | 🔨 **In progress.** Slices 2a (GameRoom DO referee + Directory room codes, verified e2e) and 2b (client join flow: create/join by code, share links `/r/CODE`, snapshot-authoritative online rendering) are done and checked. Next: 2c netcode feel (input smoothing, defender-favoured catch window ≈200 ms rewind), then 2d reconnect (60 s slot hold) + join-in-progress. Quick Play deferred. |
 | 3 Alpha (round overtime/shrinking court, sudden death, match clock, tutorial, art pass) | ⬜ Not started |
 | 4 Accounts, chat, moderation, admin (D1 not yet created) | ⬜ Not started |
@@ -149,7 +160,7 @@ Balls keep their colour on the ground and glow in their own colour while live. B
 - **Verdict:** proceed as designed. Phase 2 is unblocked.
 
 **Owner follow-ups:**
-1. ~~Spike S1, fps~~ ✅ Done 2026-10-21 — acceptable on M1 Air.
+1. ~~Spike S1, fps~~ ✅ Done 2026-10-21: acceptable on M1 Air.
 2. **Repeat the latency test** from the other Shenzhen location (school vs home) at a busy hour, to confirm the median stays ≤ 100 ms. (Non-blocking.)
 
 **Note for Phase 2:** the 364 ms max shows occasional spikes. Interpolation and reconnect logic should ride out isolated ~400 ms spikes without dropping the player.
