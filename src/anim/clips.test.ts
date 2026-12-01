@@ -164,3 +164,42 @@ describe('full wind-up geometry', () => {
     expect(passedTop).toBe(true);
   });
 });
+
+describe('strafing', () => {
+  it('|pelvisZ| never exceeds 0.04', () => {
+    const st = newAnimState();
+    for (let i = 0; i < 90; i++) {
+      const p = computePose(st, { ...IDLE, speed: 4.5, forward: 0, strafe: 1 });
+      expect(Math.abs(p.pelvisZ)).toBeLessThanOrEqual(0.04);
+    }
+  });
+
+  it('feet stay within 2 cm of the floor at the stance phase (out <= 0)', () => {
+    const st = newAnimState();
+    let checked = 0;
+    for (let i = 0; i < 120; i++) {
+      const p = computePose(st, { ...IDLE, speed: 4.5, forward: 0, strafe: 1 });
+      const s = Math.sin(st.walkPhase);
+      if (s > 0) continue; // reach phase only
+      const feet = worldPivots(p);
+      const floor = 0;
+      expect(feet.footR!.y - floor, `frame ${i} (footR)`).toBeLessThanOrEqual(0.02);
+      expect(feet.footL!.y - floor, `frame ${i} (footL)`).toBeLessThanOrEqual(0.02);
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+
+  it('lead and trail thigh x have opposite signs at the reach peak', () => {
+    const st = newAnimState();
+    let found = false;
+    for (let i = 0; i < 90; i++) {
+      const p = computePose(st, { ...IDLE, speed: 4.5, forward: 0, strafe: 1 });
+      const s = Math.sin(st.walkPhase);
+      if (s < 0.9) continue;
+      expect(Math.sign(p.rot.thighR[0])).not.toBe(Math.sign(p.rot.thighL[0]));
+      found = true;
+    }
+    expect(found).toBe(true);
+  });
+});
