@@ -26,6 +26,21 @@ function legShorten(thigh: number, shin: number): number {
   return THIGH_L + SHIN_L - (Math.cos(thigh) * THIGH_L + Math.cos(thigh + shin) * SHIN_L);
 }
 
+/** Hanging limb direction after a three.js 'XYZ' Euler (modeled here as rx*rz on a y=0 limb). */
+function limbDir(x: number, z: number): [number, number, number] {
+  const cz = Math.cos(z), sz = Math.sin(z);
+  const px = sz, py = -cz;
+  const cx = Math.cos(x), sx = Math.sin(x);
+  return [px, py * cx, py * sx];
+}
+
+/** Vertical distance from pelvis to foot pivot, with x/z rotations on the thigh. */
+function legReachY(thighX: number, thighZ: number, shinZ: number): number {
+  const t = limbDir(thighX, thighZ);
+  const s = limbDir(thighX, thighZ + shinZ);
+  return t[1] * THIGH_L + s[1] * SHIN_L;
+}
+
 export function computePose(st: AnimState, p: AnimInput): Pose {
   const out = restPose();
   st.walkPhase += p.speed * p.dt * 2.4;
@@ -57,6 +72,8 @@ export function computePose(st: AnimState, p: AnimInput): Pose {
   const thighSwing = (w: number) => (w > 0 ? w * swingAmp : -w * stanceAmp) * k;
   let thighR = thighSwing(s);
   let thighL = thighSwing(-s);
+  let thighX_R = 0;
+  let thighX_L = 0;
   const kneeFold = p.sprinting ? 1.2 : 1.4;
   let shinR = (s > 0 ? -kneeFold * Math.min(1, s) : -0.2 * (-s) * k) - 0.05;
   let shinL = (s < 0 ? -kneeFold * Math.min(1, -s) : -0.2 * s * k) - 0.05;
@@ -76,17 +93,38 @@ export function computePose(st: AnimState, p: AnimInput): Pose {
     foreR = 1.5; foreL = 1.5;
   }
 
-  // Strafing: side-step instead of a forward run.
+  // Strafing: side-step shuffle, hips under the shoulders.
   const strafe = Math.max(-1, Math.min(1, p.strafe));
-  if (Math.abs(strafe) > 0.15 && k > 0.05) {
-    thighR = s * 0.5 * k - strafe * 0.45;
-    thighL = -s * 0.5 * k - strafe * 0.45;
-    shinR = -Math.max(0, -c) * 0.7 * k - 0.1;
-    shinL = -Math.max(0, c) * 0.7 * k - 0.1;
-    pelvisZ = strafe * 0.22;
-    torsoTiltX = -strafe * 0.28;
-    torsoYaw = s * 0.1 * k;
-    bob = Math.abs(s) * 0.035 * k;
+  const shuffle = Math.min(1, Math.abs(strafe)) * k; // blend factor, run <-> shuffle
+  if (Math.abs(strafe) > 0.05 && k > 0.05) {
+    const side = Math.sign(strafe); // +1 = travel toward the model's right (+z)
+    // Two side-steps per cycle: the feet open (lead leg reaches out) then
+    // close (trail leg comes in), smoothly, never crossing.
+    const w = s * s; // 0 together .. 1 widest
+    const opening = s * c > 0; // width growing: the lead leg swings, the trail leg stands
+    const leadX = -side * 0.35 * w; // x < 0 swings toward +z, the right
+    const trailX = side * 0.12 * w;
+    const lift = 2 * Math.abs(s * c); // 0..1, peaks mid-step
+    const leadShin = opening ? -0.35 * lift : -0.05;
+    const trailShin = opening ? -0.05 : -0.35 * lift;
+    const zSwing = 0.15 * s;
+    // The standing foot stays on the floor: the pelvis height comes from the lower-reaching leg.
+    pelvisY = 0.02 - Math.min(legReachY(leadX, zSwing, leadShin), legReachY(trailX, zSwing, trailShin));
+    // Blend the run cycle toward the shuffle (diagonal movement must not pop).
+    thighR = mix(thighR, zSwing, shuffle);
+    thighL = mix(thighL, zSwing, shuffle);
+    thighX_R = mix(0, side === 1 ? leadX : trailX, shuffle);
+    thighX_L = mix(0, side === 1 ? trailX : leadX, shuffle);
+    shinR = mix(shinR, side === 1 ? leadShin : trailShin, shuffle);
+    shinL = mix(shinL, side === 1 ? trailShin : leadShin, shuffle);
+    pelvisZ = strafe * 0.03;
+    torsoTiltX = strafe * 0.06;
+    bob = Math.abs(s) * 0.03 * k;
+    armR = mix(armR, -s * 0.3 * k, shuffle);
+    armL = mix(armL, s * 0.3 * k, shuffle);
+    foreR = mix(foreR, 1.2, shuffle);
+    foreL = mix(foreL, 1.2, shuffle);
+    torsoYaw = s * 0.08 * k;
   }
 
   if (p.sliding) {
@@ -259,7 +297,7 @@ export function computePose(st: AnimState, p: AnimInput): Pose {
   out.rot.pelvis = [0, pelvisYaw, 0];
   out.rot.torso = [torsoTiltX, torsoYaw, st.lean];
   out.rot.head = [0, -torsoYaw, p.pitch * 0.7 - st.lean * 0.8];
-  out.rot.thighR = [0, 0, thighR]; out.rot.thighL = [0, 0, thighL];
+  out.rot.thighR = [thighX_R, 0, thighR]; out.rot.thighL = [thighX_L, 0, thighL];
   out.rot.shinR = [0, 0, shinR]; out.rot.shinL = [0, 0, shinL];
   out.rot.upperArmR = [armTiltX, 0, armR]; out.rot.upperArmL = [armLTiltX, 0, armL];
   out.rot.foreArmR = [0, 0, foreR]; out.rot.foreArmL = [0, 0, foreL];
