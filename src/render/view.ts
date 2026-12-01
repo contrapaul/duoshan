@@ -2,6 +2,7 @@
  * Draws a GameState: characters (posed or ragdolled), balls, camera. Holds no
  * game rules; everything it shows comes from the referee's state and events.
  */
+import { cameraFeel, newFeelState, type CamOffset } from './camfeel';
 import * as THREE from 'three';
 import { spectatorSeats, type Seat } from '../sim/arena';
 import { eyePos } from '../sim/game';
@@ -57,7 +58,9 @@ export class GameView {
   private fpArms: FpArms;
   private fpPhase = 0;
   /** First-person camera follows the head (§4.6): sprint lean 0..1, trip head-lock blend 0..1. */
-  private camLean = 0;
+  private baseFov = 80;
+  private feel = newFeelState();
+  private feelOff: CamOffset = { y: 0, side: 0, roll: 0, pitch: 0, fov: 0 };
   private headLock = 0;
   private lastHead = new THREE.Vector3();
   private shakeT = 0;
@@ -125,6 +128,7 @@ export class GameView {
   }
 
   setFov(deg: number): void {
+    this.baseFov = deg;
     this.camera.fov = deg;
     this.camera.updateProjectionMatrix();
   }
@@ -332,6 +336,10 @@ export class GameView {
   }
 
   private placeCamera(state: GameState, me: Player, prev: { x: number; y: number; z: number }, alpha: number, look: { yaw: number; pitch: number }, dt: number, selfPred?: { x: number; y: number; z: number }): void {
+    // FOV kick from last frame's camera feel; none while out or in third person.
+    if (me.life === 'out') this.feelOff = { y: 0, side: 0, roll: 0, pitch: 0, fov: 0 };
+    const fov = this.baseFov + (this.thirdPerson ? 0 : this.feelOff.fov);
+    if (Math.abs(this.camera.fov - fov) > 0.01) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
     if (me.life === 'out' && this.ragdolls.has(me.id)) {
       // Kill camera: third person, locked on your own flying ragdoll, whatever view you were in.
       const target = this.chars[me.id]!.meshes.pelvis.getWorldPosition(new THREE.Vector3());
@@ -355,13 +363,20 @@ export class GameView {
     const r = rightDir(look.yaw);
     let roll = 0;
     if (!seat) {
-      // Sprinting leans you forward: the camera drops and moves ahead with the head.
-      const k = 1 - Math.exp(-10 * dt);
-      this.camLean += ((me.sprinting && me.life === 'active' ? 1 : 0) - this.camLean) * k;
-      const fl = viewDir(look.yaw, 0);
-      const speed = Math.hypot(me.vel.x, me.vel.z);
-      const bob = me.onGround && me.life === 'active' ? Math.abs(Math.sin(this.fpPhase)) * 0.035 * Math.min(1, speed / 4.5) : 0;
-      eye = v3(eye.x + fl.x * 0.15 * this.camLean, eye.y - 0.1 * this.camLean - bob, eye.z + fl.z * 0.15 * this.camLean);
+      // Step bob, sprint lean, landing dip, strafe roll and FOV kick (src/render/camfeel.ts).
+      const fwd = me.vel.x * Math.cos(look.yaw) - me.vel.z * Math.sin(look.yaw);
+      const side = me.vel.x * Math.sin(look.yaw) + me.vel.z * Math.cos(look.yaw);
+      const dashAt = this.dashAt.get(me.id);
+      const dashT = dashAt !== undefined && state.time - dashAt < 0.35 ? state.time - dashAt : -1;
+      const active = me.life === 'active';
+      this.feelOff = cameraFeel(this.feel, {
+        dt, speed: active ? Math.hypot(me.vel.x, me.vel.z) : 0, forward: active ? fwd : 0, strafe: active ? side : 0,
+        vy: me.vel.y, onGround: me.onGround || !active, sprinting: active && me.sprinting, crouching: me.crouching,
+        sliding: me.slideT > 0, dashT, dashSide: dashT >= 0 ? (side > 0 ? 1 : -1) : 0,
+      });
+      const o = this.feelOff;
+      eye = v3(eye.x + r.x * o.side, eye.y + o.y, eye.z + r.z * o.side);
+      roll += o.roll;
       // Tripped: the camera is locked to your falling head, then eases back up as you stand.
       const rd = this.ragdolls.get(me.id);
       if (me.life === 'tripped' && rd) {
@@ -401,8 +416,9 @@ export class GameView {
         return;
       }
       this.camera.position.set(eye.x, eye.y, eye.z);
-      this.camera.rotation.set(look.pitch, look.yaw - Math.PI / 2, roll, 'YXZ');
+      this.camera.rotation.set(look.pitch + this.feelOff.pitch, look.yaw - Math.PI / 2, roll, 'YXZ');
     }
+
   }
 }
 
