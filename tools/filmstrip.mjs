@@ -31,6 +31,8 @@ const PRESETS = {
   clips: [
     ['idle', { kind: 'clip', input: idle, frames: 6, every: 0.25 }],
     ['run', { kind: 'clip', input: { speed: 4.5 }, frames: 12, every: 0.05 }],
+    ['strafe-right', { kind: 'clip', input: { speed: 4.5, forward: 0, strafe: 1 }, frames: 12, every: 0.05, view: 'front' }],
+    ['diagonal', { kind: 'clip', input: { speed: 4.5, forward: 0.7, strafe: 0.7 }, frames: 12, every: 0.05, view: 'front' }],
     ['sprint', { kind: 'clip', input: { speed: 7, sprinting: true }, frames: 12, every: 0.04 }],
     ['crouch-walk', { kind: 'clip', input: { speed: 2.2, crouching: true }, frames: 12, every: 0.06 }],
     ['slide', { kind: 'clip', input: { speed: 8, sliding: true }, frames: 6, every: 0.1 }],
