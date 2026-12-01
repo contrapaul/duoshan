@@ -55,7 +55,7 @@ export interface CamOffset {
   y: number;
   /** Sideways offset along the camera's right axis, metres. */
   side: number;
-  /** Camera roll, radians (+ tilts the view clockwise). */
+  /** Head roll, radians (+ leans the head to the right, into a rightward strafe). */
   roll: number;
   /** Added to pitch, radians (+ looks up). */
   pitch: number;

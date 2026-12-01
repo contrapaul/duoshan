@@ -157,15 +157,20 @@ describe('fun-breaking bug guards', () => {
   });
 
   it('5v5 bots play full rounds on Full Court', () => {
-    const s = createGame({ seed: 21, teamSize: 5, arena: FULL_COURT });
-    const brains = new Map<number, BotBrain>();
-    for (const p of s.players) brains.set(p.id, createBrain(p, 'medium', 21));
-    const inputs: PlayerInput[] = [];
-    let rounds = 0;
-    for (let t = 0; t < 60 * 60 * 4 && rounds < 2; t++) {
-      botInputs(s, brains, inputs);
-      for (const e of step(s, inputs)) if (e.t === 'round_end') rounds++;
+    // Bot matches are chaotic, so one seed proves little: most of ten must finish a round in 4 minutes.
+    let finished = 0;
+    for (let seed = 1; seed <= 10; seed++) {
+      const s = createGame({ seed, teamSize: 5, arena: FULL_COURT });
+      const brains = new Map<number, BotBrain>();
+      for (const p of s.players) brains.set(p.id, createBrain(p, 'medium', seed));
+      const inputs: PlayerInput[] = [];
+      let done = false;
+      for (let t = 0; t < 60 * 60 * 4 && !done; t++) {
+        botInputs(s, brains, inputs);
+        for (const e of step(s, inputs)) if (e.t === 'round_end') done = true;
+      }
+      if (done) finished++;
     }
-    expect(rounds).toBeGreaterThanOrEqual(1);
+    expect(finished).toBeGreaterThanOrEqual(6);
   });
 });

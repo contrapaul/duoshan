@@ -13,10 +13,13 @@ export const PLAYER = {
   crouchHeight: 1.1,
   eyeStand: 1.62,
   eyeCrouch: 0.95,
-  runSpeed: 4.5,
+  runSpeed: 5.0,
   sprintSpeed: 7.0,
   crouchSpeed: 2.2,
-  groundAccel: 40,
+  /** Speeding up toward the wanted velocity (m/s²). */
+  groundAccel: 60,
+  /** Stopping, when no direction is held (m/s²). */
+  groundDecel: 70,
   airControl: 0.3,
   jumpSpeed: Math.sqrt(2 * GRAVITY * 0.6),
   staminaMax: 3.0,

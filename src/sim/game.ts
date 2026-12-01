@@ -383,7 +383,7 @@ function movePlayer(state: GameState, p: Player, input: PlayerInput | undefined)
       let wz = f.z * input.moveZ + r.z * input.moveX;
       const wl = Math.hypot(wx, wz);
       if (wl > 1) { wx /= wl; wz /= wl; }
-      const accel = PLAYER.groundAccel * (p.onGround ? 1 : PLAYER.airControl) * DT;
+      const accel = (wl > 0.1 ? PLAYER.groundAccel : PLAYER.groundDecel) * (p.onGround ? 1 : PLAYER.airControl) * DT;
       const dx = wx * max - p.vel.x;
       const dz = wz * max - p.vel.z;
       const dl = Math.hypot(dx, dz);

@@ -376,7 +376,7 @@ export class GameView {
       });
       const o = this.feelOff;
       eye = v3(eye.x + r.x * o.side, eye.y + o.y, eye.z + r.z * o.side);
-      roll += o.roll;
+      roll -= o.roll; // camfeel's + roll leans the head right; three's + z rolls it left
       // Tripped: the camera is locked to your falling head, then eases back up as you stand.
       const rd = this.ragdolls.get(me.id);
       if (me.life === 'tripped' && rd) {
