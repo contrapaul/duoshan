@@ -2,6 +2,16 @@
 
 *Status as of 2026-10-21 (Phase 0 and 1 complete; Phase 2 next). Read this first, then `PROJECT_PLAN.md` (the source of truth for design and architecture) and `CLAUDE.md` (coding guidelines).*
 
+## 2026-12-01 (later): online skating, root cause and fix
+
+- **Asked (owner play-test 2):** online latency is unplayable; your own player "skates", sliding toward where the server has you and back. Find how to test it and the root cause, then fix it and add an on-screen readout. Movement still feels robotic; that waits until this is fixed.
+- **Root cause 1 (the big one):** the referee applied no player input at all. Binary WebSocket frames reach the GameRoom as a `Blob`; `decodeInput` threw on every packet and the error was only logged. Live server, measured with the new `tools/net-check.ts`: 858 commands sent, newest ack 0, corrections p50 33 cm, max 107 cm. Fixed in its own commit (Blob read with `arrayBuffer()`, decode via `ArrayBuffer.isView`). `room-check` passed before because it never checked that inputs were applied; it does now.
+- **Root cause 2:** the referee ran movement on its own clock with whatever input arrived last, while the client predicted by its frame clock, so the two disagreed by a few ticks of movement on every snapshot (fake-network test: 9 to 29 cm on a jittery link, 5 to 9 cm on a LAN). Fixed with `src/net/commands.ts`: the client sends exactly one command per sim tick (`CommandClock`), the referee queues them and applies one per tick (`CommandQueue`). The queue grows to cover jitter, sheds one spare command a second once calm (keeps one), caps at 8, and after 6 starved ticks stops moving you (a stalled tab no longer keeps running). Presses from dropped commands carry into the next.
+- **Tests:** `src/net/netsim.test.ts` runs client prediction against the referee's tick loop over a fake network (LAN 30/50/60/120 fps; 180 ms ping with 40 ms jitter; late referee timer). Every case now p90 0.5 cm, max 0.6 cm (the floor is snapshot rounding), queue 0.2 to 1.9 commands. `src/net/commands.test.ts` covers the clock and the queue.
+- **Readout:** bottom left in an online match: `fix` (largest correction in the last half second), `input lag` (command sent to the referee's answer), `view delay` (how far in the past others are drawn).
+- **Real-connection check:** `npx vite-node tools/net-check.ts [base] [seconds]` plays as one strafing player with the game's client code and prints fix, input lag and snapshot gaps; fails if no input is applied or the p90 fix is 2 cm or more. Local Worker: fix p90 0.5 cm, input lag p50 24 ms. Live (old code): FAIL, numbers above.
+- **Not yet checked:** the live server after `npm run deploy` (run net-check against it, then play from two machines); whether live frames are also Blobs (the live ack 0 says decoding failed there too, the type is inferred); the in-browser readout with a visible window (the test pane was hidden, which throttles frames).
+
 ## 2026-12-01: play-test 1 fixes (online smoothness, movement feel, strafe)
 
 - **Asked (owner play-test of the pushed build):** strafing leads with the hip; movement still robotic and feels slower; ragdoll hits good; check left click picks up with empty hands; multiplayer is a slideshow (positions snap 2 to 3 times a second); remove the play instructions shown in a match; 2 per side online for testing; use the Spark and V100s.

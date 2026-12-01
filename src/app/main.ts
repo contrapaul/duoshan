@@ -13,6 +13,7 @@ import { GameView, snapPositions, type Snap } from '../render/view';
 import type { Quality } from '../render/scene';
 import { applySnapshot } from '../net/snapshot';
 import { LocalPredictor } from '../net/predict';
+import { CommandClock } from '../net/commands';
 import { placeBalls, placePlayers, SnapBuffer } from '../net/interp';
 import type { Snapshot } from '../net/snapshot';
 import { playEvents, unlockAudio } from './audio';
@@ -309,6 +310,10 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
   let latest: GameState | undefined;
   const buffer = new SnapBuffer();
   const predictor = new LocalPredictor();
+  const clock = new CommandClock();
+  // Readout (bottom left): biggest correction in the last half second, input round trip, snapshot delay.
+  const sentAt = new Map<number, number>();
+  let fixMax = 0, inputLag = 0, netT = 0, netText = 'online';
   let drawn: Snapshot | undefined;
   // Events wait until the drawn time reaches the tick they happened on.
   const pendingEvents: { tick: number; events: SimEvent[] }[] = [];
@@ -383,7 +388,6 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
         canvas.onclick = () => { if (!input?.locked) input?.lock(); };
         $('resume').onclick = () => input?.lock();
         input.lock();
-        session?.begin(() => input!.sample());
 
         const frame = (now: number) => {
           raf = requestAnimationFrame(frame);
@@ -394,8 +398,12 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
           view.stepPhysics(dt * state.timeScale, state);
           state.time += dt * state.timeScale;
           // Your own movement is predicted from the inputs you send; others are drawn from the snapshot buffer.
-          const sent = session?.sendInput();
-          if (sent && latest) predictor.advance(latest, sent.seq, sent.input, dt);
+          for (const cmd of clock.frame(dt, input!.sample())) {
+            const seq = session?.sendInput(cmd);
+            if (seq === undefined || !latest) continue;
+            predictor.advance(latest, seq, cmd, DT);
+            sentAt.set(seq, now);
+          }
           const f = buffer.frame(now, dt * 1000);
           if (f && f.a !== drawn) { applySnapshot(state, f.a); drawn = f.a; }
           while (f && pendingEvents.length > 0 && pendingEvents[0]!.tick <= f.tick) handleEvents(pendingEvents.shift()!.events);
@@ -407,7 +415,13 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
           };
           view.render(state, prev ?? snapPositions(state), 1, dt * state.timeScale, { yaw: input!.yaw, pitch: input!.pitch }, pred);
           document.body.classList.toggle('slowmo', state.timeScale < 0.95);
-          h!.update(state, dt, 'online');
+          netT -= dt;
+          if (netT <= 0) {
+            netT = 0.5;
+            netText = `online · fix ${(fixMax * 100).toFixed(1)} cm · input lag ${Math.round(inputLag)} ms · view delay ${Math.round(buffer.delayMs)} ms`;
+            fixMax = 0;
+          }
+          h!.update(state, dt, netText);
           if (state.phase !== lastPhase) { lastPhase = state.phase; }
         };
         raf = requestAnimationFrame(frame);
@@ -420,6 +434,13 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
       applySnapshot(latest, snap);
       const ack = snap.acks.find((a) => a.id === myId);
       if (ack || !predictor.player) predictor.reconcile(latest, latest.players[myId]!, ack ? ack.seq : -1);
+      if (ack) {
+        fixMax = Math.max(fixMax, predictor.lastCorrection);
+        // Time from sending a command to seeing the referee's answer to it.
+        const t = sentAt.get(ack.seq);
+        if (t !== undefined) inputLag = performance.now() - t;
+        for (const k of sentAt.keys()) { if (k > ack.seq) break; sentAt.delete(k); }
+      }
     },
     onEvents: (events) => {
       if (!state || !view || !h) return;

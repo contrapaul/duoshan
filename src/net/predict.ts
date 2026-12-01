@@ -41,6 +41,8 @@ export class LocalPredictor {
   private acc = 0;
   private sent: Sent[] = [];
   private offset = { x: 0, y: 0, z: 0 };
+  /** How far the last snapshot moved your prediction, metres (the on-screen "fix" readout). */
+  lastCorrection = 0;
 
   /** The predicted player, or undefined before the first snapshot. */
   get player(): Player | undefined {
@@ -101,6 +103,7 @@ export class LocalPredictor {
     this.acc = acc;
     if (!before) return;
     const ox = before.x - base.pos.x, oy = before.y - base.pos.y, oz = before.z - base.pos.z;
+    this.lastCorrection = Math.hypot(ox, oy, oz);
     if (Math.hypot(ox, oy, oz) > SNAP_M || base.life !== 'active') this.offset = { x: 0, y: 0, z: 0 };
     else this.offset = { x: ox, y: oy, z: oz };
   }

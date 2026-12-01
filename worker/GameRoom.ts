@@ -2,7 +2,7 @@
  * The match referee (PROJECT_PLAN.md §13.6): one `GameRoom` Durable Object per
  * room code. Runs the authoritative sim (`src/sim`) at 60 Hz while at least
  * one human is connected, broadcasts binary snapshots at 30 Hz, and applies
- * each human's newest input packet every tick. Bots fill the rest of the court.
+ * one queued command per human every tick (`src/net/commands`). Bots fill the rest of the court.
  *
  * Lifecycle: the sim starts when the first human joins and stops when the last
  * leaves; the next group of joiners gets a fresh match. A human who connects
@@ -12,7 +12,8 @@
  */
 import { DurableObject } from 'cloudflare:workers';
 import { createBrain, botInputs, type BotBrain } from '../src/bots/bot';
-import { cleanName, decodeInput, latch, NO_LATCH, roomPlayers, withLatched, type Latched, type RoomClientMsg, type RoomServerMsg } from '../src/net/protocol';
+import { CommandQueue } from '../src/net/commands';
+import { cleanName, decodeInput, roomPlayers, type RoomClientMsg, type RoomServerMsg } from '../src/net/protocol';
 import { encodeSnapshot } from '../src/net/snapshot';
 import { createGame, step } from '../src/sim/game';
 import type { Rng } from '../src/sim/rng';
@@ -27,13 +28,8 @@ const TEAM_SIZES = [2, 3, 5, 8] as const;
 
 interface Slot {
   ws: WebSocket;
-  input: PlayerInput;
-  hasInput: boolean;
-  seq: number;
-  /** Presses seen since the last tick (see `latch`). */
-  latched: Latched;
-  /** Newest seq applied by the last tick: sent back as the ack. */
-  applied: number;
+  /** One command per tick; `applied` is sent back as the ack. */
+  commands: CommandQueue;
 }
 
 interface RoomEnv {
@@ -77,10 +73,10 @@ export class GameRoom extends DurableObject<RoomEnv> {
           // Input before hello is dropped; the client waits for welcome first.
         } else {
           // Binary frames can arrive as a Blob (local wrangler does this), not
-          // only an ArrayBuffer.
+          // only an ArrayBuffer; the queue drops anything resolved out of order.
           const data = ev.data as ArrayBuffer | Uint8Array | Blob;
-          if ('arrayBuffer' in data) void data.arrayBuffer().then((buf) => this.onInput(server, buf));
-          else this.onInput(server, data);
+          if ('arrayBuffer' in data) void data.arrayBuffer().then((buf) => this.onCommand(server, buf));
+          else this.onCommand(server, data);
         }
       } catch (err) {
         // A malformed packet must not kill the room: drop it and move on.
@@ -126,7 +122,7 @@ export class GameRoom extends DurableObject<RoomEnv> {
     p.bot = false;
     p.name = cleanName(rawName, this.rng);
     this.brains.delete(id);
-    this.humans.set(id, { ws, input: NO_INPUT, hasInput: false, seq: 0, latched: NO_LATCH, applied: 0 });
+    this.humans.set(id, { ws, commands: new CommandQueue() });
     this.send(ws, { t: 'welcome', code: this.ctx.id.name?.replace(/^room-/, '') ?? '', playerId: id, seed: this.seed, teamSize: s.players.length / 2, players: roomPlayers(s) });
     this.broadcast({ t: 'joined', player: { id, name: p.name, team: p.team, bot: false } });
     this.heartbeat();
@@ -184,18 +180,14 @@ export class GameRoom extends DurableObject<RoomEnv> {
     this.timer = undefined;
   }
 
-  private onInput(ws: WebSocket, data: ArrayBuffer | Uint8Array): void {
+  private onCommand(ws: WebSocket, data: ArrayBuffer | Uint8Array): void {
     const slot = this.slotByWs(ws);
     if (!slot) return;
     try {
       const { seq, input } = decodeInput(data);
-      if (seq < slot.seq) return; // out of order: an older packet
-      slot.input = input;
-      slot.latched = latch(slot.latched, input);
-      slot.hasInput = true;
-      slot.seq = seq;
+      slot.commands.push(seq, input);
     } catch (err) {
-      console.error(`room ${this.ctx.id.name} bad input`, err);
+      console.error(`room ${this.ctx.id.name} bad command`, err);
     }
   }
 
@@ -210,11 +202,7 @@ export class GameRoom extends DurableObject<RoomEnv> {
     while (n-- > 0) {
       const inputs: PlayerInput[] = s.players.map((p) => {
         const slot = this.humans.get(p.id);
-        if (!slot?.hasInput) return NO_INPUT;
-        const input = withLatched(slot.input, slot.latched);
-        slot.latched = NO_LATCH;
-        slot.applied = slot.seq;
-        return input;
+        return slot ? slot.commands.next() : NO_INPUT;
       });
       botInputs(s, this.brains, inputs);
       step(s, inputs);
@@ -225,7 +213,8 @@ export class GameRoom extends DurableObject<RoomEnv> {
         s.events.length = 0;
       }
       if (this.tickCount % 2 === 0) {
-        const acks = [...this.humans].map(([id, slot]) => ({ id, seq: slot.applied }));
+        // No ack until a human's first command has run.
+        const acks = [...this.humans].filter(([, slot]) => slot.commands.applied >= 0).map(([id, slot]) => ({ id, seq: slot.commands.applied }));
         const buf = encodeSnapshot(s, acks);
         for (const slot of this.humans.values()) {
           try {
