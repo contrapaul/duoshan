@@ -26,7 +26,7 @@ const deadline = (ms) => new Promise((res) => setTimeout(res, ms));
 // 1. create a room
 const created = await fetch(`${base}/api/rooms`, {
   method: 'POST',
-  body: JSON.stringify({ teamSize: 3 }),
+  body: JSON.stringify({ teamSize: 2 }),
 }).then((r) => r.json());
 ok(typeof created.code === 'string' && /^[A-HJ-NP-Z2-9]{5}$/.test(created.code), `create room → ${created.code}`);
 ok(created.url?.includes(`/${created.code}`), `share url ${created.url}`);
@@ -34,7 +34,7 @@ const code = created.code;
 
 // 2. status
 const status = await fetch(`${base}/api/rooms/${code}`).then((r) => r.json());
-ok(status.code === code && status.team_size === 3 && status.seats === 6, `room status ${JSON.stringify(status)}`);
+ok(status.code === code && status.team_size === 2 && status.seats === 4, `room status ${JSON.stringify(status)}`);
 
 // 3. two players
 function play(name) {
@@ -60,7 +60,8 @@ function play(name) {
       const np = v.getUint8(8);
       const nb = v.getUint8(9);
       const hasTarget = v.getUint8(23) === 1;
-      const expected = 24 + (hasTarget ? 7 : 0) + np * 33 + nb * 14; // 14-byte ball block since slice 2c (velocity added)
+      const acksAt = 24 + (hasTarget ? 7 : 0) + np * 33 + nb * 14; // 14-byte ball block since slice 2c (velocity added)
+      const expected = acksAt + 1 + v.getUint8(acksAt) * 5; // input acks: u8 count, then (u8 id, u32 seq)
       if (ev.data.byteLength !== expected) {
         state.layoutErr = state.layoutErr ?? `${ev.data.byteLength} != ${expected}`;
       }
@@ -87,7 +88,7 @@ if (p1.state.welcome && p2.state.welcome) {
   const me1 = teams[0].find((p) => p.id === p1.state.welcome.playerId);
   const me2 = teams[1].find((p) => p.id === p2.state.welcome.playerId);
   ok(me1 && me2 && me1.team !== me2.team, `teams balanced (${me1?.team} vs ${me2?.team})`);
-  ok(teams[0].every((p) => p.name && p.name.length >= 2) && teams[0].length === 6, 'roster has 6 named players');
+  ok(teams[0].every((p) => p.name && p.name.length >= 2) && teams[0].length === 4, "roster has 4 named players");
 }
 
 // 4. inputs at 30 Hz for 4 seconds, watch snapshots and ticks advance

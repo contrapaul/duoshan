@@ -4,6 +4,13 @@ import { NO_INPUT } from '../sim/types';
 import { applySnapshot, decodeSnapshot, encodeSnapshot } from './snapshot';
 
 describe('snapshot codec', () => {
+  it('carries input acks for each human', () => {
+    const s = createGame({ seed: 1, teamSize: 2 });
+    const d = decodeSnapshot(encodeSnapshot(s, [{ id: 1, seq: 70000 }, { id: 3, seq: 5 }]));
+    expect(d.acks).toEqual([{ id: 1, seq: 70000 }, { id: 3, seq: 5 }]);
+    expect(decodeSnapshot(encodeSnapshot(s)).acks).toEqual([]);
+  });
+
   it('round-trips positions to 1 cm and angles closely', () => {
     const s = createGame({ seed: 1, teamSize: 8 });
     s.players[3]!.pos = { x: -3.456, y: 0.42, z: 2.001 };

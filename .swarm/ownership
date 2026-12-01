@@ -4,4 +4,5 @@
 model:    src/anim/skeleton.ts, src/anim/skeleton.test.ts, src/render/character.ts, src/render/character.test.ts, docs/requests/model.md
 anim:     src/anim/clips.ts, src/anim/clips/, src/anim/clips.test.ts, docs/requests/anim.md
 ragdoll:  src/render/ragdoll.ts, src/render/ragdoll.test.ts, src/render/impact.ts, src/render/impact.test.ts, docs/requests/ragdoll.md
+feel:     src/render/camfeel.ts, src/render/camfeel.test.ts, docs/requests/feel.md
 lead:     src/anim/pose.ts, src/anim/pose.test.ts, src/lab/, lab.html, tools/filmstrip.mjs, src/render/view.ts, src/sim/, src/net/, src/app/, worker/, package.json, package-lock.json, AGENTS.md, PROJECT_PLAN.md, HANDOFF.md, README.md, .swarm/

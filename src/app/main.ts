@@ -8,11 +8,13 @@ import { ARENAS, CLASSIC_GYM } from '../sim/arena';
 import { createGame, defaultBallTypes, step } from '../sim/game';
 import { DT } from '../sim/tuning';
 import type { BallType } from '../sim/tuning';
-import type { GameState, PlayerInput } from '../sim/types';
+import type { GameState, PlayerInput, SimEvent } from '../sim/types';
 import { GameView, snapPositions, type Snap } from '../render/view';
 import type { Quality } from '../render/scene';
 import { applySnapshot } from '../net/snapshot';
-import { predictBall, predictLocal } from '../net/predict';
+import { LocalPredictor } from '../net/predict';
+import { placeBalls, placePlayers, SnapBuffer } from '../net/interp';
+import type { Snapshot } from '../net/snapshot';
 import { playEvents, unlockAudio } from './audio';
 import { Hud } from './hud';
 import { LocalInput } from './input';
@@ -222,7 +224,7 @@ async function start(): Promise<void> {
       const info = view.renderer.info.render;
       perfText = `${Math.round(1000 / avg)} fps · p95 ${p95.toFixed(1)} ms · sim ${simMs.toFixed(2)} ms · ${info.calls} draws · ${state.players.length} players`;
     }
-    h.update(state, dt, perfText, view.thirdPerson);
+    h.update(state, dt, perfText);
   };
   raf = requestAnimationFrame(frame);
 
@@ -241,6 +243,32 @@ async function start(): Promise<void> {
  * frame loop. The referee's snapshots are truth; the local state is only a
  * container they are applied into.
  */
+/**
+ * Draw yourself in the present: the newest referee state for everything about
+ * you, with position and movement from local prediction. Also keep the ball
+ * you hold in your hand (the drawn snapshot may be from just before the pickup).
+ */
+function overlaySelf(state: GameState, latest: GameState, predictor: LocalPredictor, myId: number): void {
+  const me = structuredClone(latest.players[myId]!);
+  const p = predictor.player;
+  if (p && me.life !== 'out') {
+    me.pos = { ...p.pos };
+    me.vel = { ...p.vel };
+    me.onGround = p.onGround;
+    me.sprinting = p.sprinting;
+    me.crouching = p.crouching;
+    me.slideT = p.slideT;
+  }
+  state.players[myId] = me;
+  if (me.held >= 0) {
+    const b = state.balls[me.held];
+    if (b) { b.state = 'held'; b.holder = myId; }
+  }
+}
+
+/** Online rooms are 2 per side (4 players) while multiplayer is being tested. */
+const ONLINE_TEAM_SIZE = 2;
+
 async function startOnline(mode: 'create' | 'join'): Promise<void> {
   const s = readSettings();
   try {
@@ -259,7 +287,7 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
 
   let roomUrl = '';
   if (mode === 'create') {
-    const res = await fetch('/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ teamSize: s.teamSize }) });
+    const res = await fetch('/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ teamSize: ONLINE_TEAM_SIZE }) });
     const data = await res.json().catch(() => ({})) as { code?: string; url?: string; error?: string };
     if (!res.ok || !data.code || !data.url) { showMenu(); status(`Could not create a room (${data.error ?? res.status}).`); return; }
     code = data.code;
@@ -276,8 +304,14 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
   let h: Hud | undefined;
   let myId = -1;
   let prev: Snap | undefined;
-  let lastSnapAt = performance.now();
   let lastPhase = '';
+  // Newest referee state (prediction context); `state` is what is drawn, a little in the past.
+  let latest: GameState | undefined;
+  const buffer = new SnapBuffer();
+  const predictor = new LocalPredictor();
+  let drawn: Snapshot | undefined;
+  // Events wait until the drawn time reaches the tick they happened on.
+  const pendingEvents: { tick: number; events: SimEvent[] }[] = [];
   let raf = 0;
   let last = performance.now();
 
@@ -288,6 +322,27 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
   };
   const welcomeTimer = setTimeout(() => { if (!state) fail('Connection timed out.'); }, 10000);
 
+  const handleEvents = (events: SimEvent[]): void => {
+    if (!state || !view || !h) return;
+    for (const e of events) {
+      if (e.t === 'match_end') {
+        showEndScreen({ state: state as GameState, local: myId, online: true, matchEnd: { winner: e.winner, reason: e.reason }, onPlayAgain: () => {}, onMenu: quitToMenu });
+      }
+    }
+    view.onEvents(state, events);
+    h.onEvents(state, events);
+    playEvents(events, myId, state.timeScale);
+    if (events.some((e) => e.t === 'ko' && e.player === myId)) {
+      input!.yaw = view.seatYaw(state, myId);
+      input!.pitch = -0.3;
+    }
+    if (events.some((e) => e.t === 'revive' && e.player === myId) || (state.phase === 'countdown' && lastPhase !== 'countdown')) {
+      input!.yaw = state.players[myId]!.yaw;
+      input!.pitch = 0;
+    }
+    lastPhase = state.phase;
+  };
+
   session = new OnlineSession(code, $<HTMLInputElement>('opt-name').value.trim(), {
     onWelcome: (w: WelcomeMsg) => {
       myId = w.playerId;
@@ -297,6 +352,7 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
         if (p) { p.name = rp.name; p.bot = rp.bot; }
       }
       state = st;
+      latest = createGame({ seed: w.seed, teamSize: w.teamSize, humans: [myId], arena: CLASSIC_GYM });
       void (async () => {
         const canvas = $<HTMLCanvasElement>('game');
         const v = await GameView.create(canvas, st, myId, s.quality);
@@ -314,7 +370,6 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
         $('room-share').innerHTML = `Room <b>${code}</b> · share <a href="${roomUrl}">${roomUrl}</a>`;
         $('room-share').classList.remove('hidden');
         prev = snapPositions(st);
-        lastSnapAt = performance.now();
         $('loading').classList.add('hidden');
         $('hud').classList.remove('hidden');
         const onResize = () => v.resize(window.innerWidth, window.innerHeight);
@@ -338,17 +393,21 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
           // Cosmetic physics (ragdolls, trails) run locally; the referee owns game time.
           view.stepPhysics(dt * state.timeScale, state);
           state.time += dt * state.timeScale;
-          session?.sendInput(); // one input per frame (~60 Hz, slice 2c C4)
-          const alpha = Math.min(1, (now - lastSnapAt) / (1000 / 30));
-          // Slice 2c C1 and C3: draw our own player and live balls ahead of the last snapshot.
-          const since = ((now - lastSnapAt) / 1000) * state.timeScale;
+          // Your own movement is predicted from the inputs you send; others are drawn from the snapshot buffer.
+          const sent = session?.sendInput();
+          if (sent && latest) predictor.advance(latest, sent.seq, sent.input, dt);
+          const f = buffer.frame(now, dt * 1000);
+          if (f && f.a !== drawn) { applySnapshot(state, f.a); drawn = f.a; }
+          while (f && pendingEvents.length > 0 && pendingEvents[0]!.tick <= f.tick) handleEvents(pendingEvents.shift()!.events);
+          if (latest) overlaySelf(state, latest, predictor, myId);
           const pred = {
-            local: predictLocal(state.players[myId]!, input!.sample(), since),
-            balls: state.balls.map((b) => predictBall(b, since)),
+            local: predictor.display,
+            players: f ? placePlayers(f) : undefined,
+            balls: f ? placeBalls(f) : undefined,
           };
-          view.render(state, prev ?? snapPositions(state), alpha, dt * state.timeScale, { yaw: input!.yaw, pitch: input!.pitch }, pred);
+          view.render(state, prev ?? snapPositions(state), 1, dt * state.timeScale, { yaw: input!.yaw, pitch: input!.pitch }, pred);
           document.body.classList.toggle('slowmo', state.timeScale < 0.95);
-          h!.update(state, dt, 'online', view.thirdPerson);
+          h!.update(state, dt, 'online');
           if (state.phase !== lastPhase) { lastPhase = state.phase; }
         };
         raf = requestAnimationFrame(frame);
@@ -356,32 +415,17 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
       })().catch(() => fail('Could not start the game view.'));
     },
     onSnapshot: (snap) => {
-      if (!state) return; // first frames before the view is up
-      prev = snapPositions(state);
-      applySnapshot(state, snap);
-      lastSnapAt = performance.now();
+      if (!state || !latest) return; // first frames before the view is up
+      buffer.push(snap, performance.now());
+      applySnapshot(latest, snap);
+      const ack = snap.acks.find((a) => a.id === myId);
+      if (ack || !predictor.player) predictor.reconcile(latest, latest.players[myId]!, ack ? ack.seq : -1);
     },
     onEvents: (events) => {
       if (!state || !view || !h) return;
-      for (const e of events) {
-        if (e.t === 'match_end') {
-          showEndScreen({ state: state as GameState, local: myId, online: true, matchEnd: { winner: e.winner, reason: e.reason }, onPlayAgain: () => {}, onMenu: quitToMenu });
-        }
-      }
-      view.onEvents(state, events);
-      h.onEvents(state, events);
-      playEvents(events, myId, state.timeScale);
-      if (events.some((e) => e.t === 'ko' && e.player === myId)) {
-        input!.yaw = view.seatYaw(state, myId);
-        input!.pitch = -0.3;
-      }
-      if (events.some((e) => e.t === 'revive' && e.player === myId) || (state.phase === 'countdown' && lastPhase !== 'countdown')) {
-        input!.yaw = state.players[myId]!.yaw;
-        input!.pitch = 0;
-      }
-      lastPhase = state.phase;
-    },
-    onRoster: (msg) => {
+      // They happened just after the newest snapshot: play them when the drawn time gets there.
+      pendingEvents.push({ tick: (buffer.newest?.tick ?? 0) + 1, events });
+    },    onRoster: (msg) => {
       if (!state) return;
       if (msg.t === 'joined') {
         const p = state.players[msg.player.id];

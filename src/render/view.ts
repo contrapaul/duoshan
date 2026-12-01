@@ -189,13 +189,13 @@ export class GameView {
   }
 
   /**
-   * Online-mode predictions: render these positions instead of interpolating
-   * (the local player extrapolated by its own input; live balls by velocity).
+   * Online mode: draw at these positions instead of interpolating `prev` to
+   * `state` (yourself predicted; others and balls from the snapshot buffer).
    * Undefined entries fall back to normal interpolation.
    */
-  render(state: GameState, prev: Snap, alpha: number, dt: number, look: { yaw: number; pitch: number }, pred?: { local?: { x: number; y: number; z: number }; balls?: ({ x: number; y: number; z: number } | undefined)[] }): void {
+  render(state: GameState, prev: Snap, alpha: number, dt: number, look: { yaw: number; pitch: number }, pred?: { local?: { x: number; y: number; z: number }; players?: ({ x: number; y: number; z: number; yaw: number } | undefined)[]; balls?: ({ x: number; y: number; z: number } | undefined)[] }): void {
     const local = state.players[this.local]!;
-    for (const p of state.players) this.drawPlayer(state, p, prev.players[p.id]!, alpha, dt, look, pred?.local);
+    for (const p of state.players) this.drawPlayer(state, p, prev.players[p.id]!, alpha, dt, look, p.id === this.local ? pred?.local : pred?.players?.[p.id]);
     state.balls.forEach((b, i) => this.drawBall(b, prev.balls[i]!, alpha, state, pred?.balls?.[b.id]));
     this.placeCamera(state, local, prev.players[local.id]!, alpha, look, dt, pred?.local);
     // Overtime: show each team's back line wherever the referee says it is.
@@ -219,7 +219,7 @@ export class GameView {
     c.throwAnim = c.anim.throwT;
   }
 
-  private drawPlayer(state: GameState, p: Player, prev: { x: number; y: number; z: number }, alpha: number, dt: number, look: { yaw: number; pitch: number }, selfPred?: { x: number; y: number; z: number }): void {
+  private drawPlayer(state: GameState, p: Player, prev: { x: number; y: number; z: number }, alpha: number, dt: number, look: { yaw: number; pitch: number }, placed?: { x: number; y: number; z: number; yaw?: number }): void {
     const c = this.chars[p.id]!;
     const ragdolled = this.ragdolls.has(p.id);
     const firstPersonSelf = p.id === this.local && !this.thirdPerson && p.life !== 'out';
@@ -241,9 +241,9 @@ export class GameView {
       this.animate(c, { ...IDLE_ANIM, body: c.body, dt, pitch: p.id === this.local ? look.pitch : 0, sitting: true });
       return;
     }
-    const sp = p.id === this.local ? selfPred : undefined;
+    const sp = placed;
     c.root.position.set(sp ? sp.x : lerp(prev.x, p.pos.x, alpha), sp ? sp.y : lerp(prev.y, p.pos.y, alpha), sp ? sp.z : lerp(prev.z, p.pos.z, alpha));
-    const yaw = p.id === this.local ? look.yaw : p.yaw;
+    const yaw = p.id === this.local ? look.yaw : placed?.yaw ?? p.yaw;
     const pitch = p.id === this.local ? look.pitch : p.pitch;
     c.root.rotation.y = yaw;
     const a = p.action;

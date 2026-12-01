@@ -228,6 +228,18 @@ describe('playtest 1 changes', () => {
     expect(a.held).toBe(ball.id);
   });
 
+  it('left click with empty hands picks up a ball', () => {
+    const { s, a } = duel();
+    const ball = s.balls[0]!;
+    ball.pos = v3(-4.2, ball.pos.y, 0);
+    for (let t = 0; t < 20; t++) {
+      const inputs = idle(s);
+      inputs[0] = { ...NO_INPUT, yaw: 0, pitch: 0, primary: t < 1 }; // a one-tick click
+      step(s, inputs);
+    }
+    expect(a.held).toBe(ball.id);
+  });
+
   it('E catches a live ball', () => {
     const e = duel();
     give(e.s, e.a, 0);

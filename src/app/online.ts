@@ -56,15 +56,18 @@ export class OnlineSession {
     this.sample = sample;
   }
 
-  /** Send one input sample. Called from the render loop, once per frame (~60 Hz). */
-  sendInput(): void {
+  /** Send one input sample. Called from the render loop, once per frame. Returns what was sent, for prediction. */
+  sendInput(): { seq: number; input: PlayerInput } | undefined {
     const ws = this.ws;
-    if (!ws || ws.readyState !== WebSocket.OPEN || !this.sample) return;
+    if (!ws || ws.readyState !== WebSocket.OPEN || !this.sample) return undefined;
+    const seq = this.seq++;
+    const input = this.sample();
     try {
-      ws.send(encodeInput(this.seq++, this.sample()));
+      ws.send(encodeInput(seq, input));
     } catch {
-      /* close handler reports the disconnect */
+      return undefined; /* close handler reports the disconnect */
     }
+    return { seq, input };
   }
 
   closed = false;

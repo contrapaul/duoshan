@@ -58,6 +58,35 @@ export function encodeInput(seq: number, input: PlayerInput): ArrayBuffer {
   return buf;
 }
 
+/**
+ * Button presses seen in any input packet since the last referee tick. A click
+ * that starts and ends between two ticks (packets arrive in bursts) would
+ * otherwise never be seen, so the tick sees it as held for that one tick.
+ */
+export interface Latched { primary: boolean; secondary: boolean; use: boolean; jump: boolean }
+
+export const NO_LATCH: Latched = { primary: false, secondary: false, use: false, jump: false };
+
+export function latch(l: Latched, input: PlayerInput): Latched {
+  return {
+    primary: l.primary || input.primary,
+    secondary: l.secondary || input.secondary,
+    use: l.use || input.use,
+    jump: l.jump || input.jump,
+  };
+}
+
+/** The input a tick applies: the newest packet, with any press since the last tick held down. */
+export function withLatched(input: PlayerInput, l: Latched): PlayerInput {
+  return {
+    ...input,
+    primary: input.primary || l.primary,
+    secondary: input.secondary || l.secondary,
+    use: input.use || l.use,
+    jump: input.jump || l.jump,
+  };
+}
+
 export function decodeInput(buf: ArrayBuffer | Uint8Array): { seq: number; input: PlayerInput } {
   // Runtimes deliver binary WS data as either an ArrayBuffer (production)
   // or a Uint8Array (miniflare local) — normalize to a DataView.

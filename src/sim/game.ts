@@ -302,6 +302,19 @@ function updateTarget(state: GameState): void {
   }
 }
 
+/**
+ * One tick of the local player's own movement, for client-side prediction
+ * (online play). Same code path as `step` for look and movement, without
+ * player-to-player collisions, actions or balls. Events are discarded.
+ */
+export function stepOwnMovement(state: GameState, p: Player, input: PlayerInput): void {
+  const n = state.events.length;
+  applyLook(p, input);
+  if (p.life !== 'out' && (state.phase === 'play' || state.phase === 'round_end')) movePlayer(state, p, input);
+  p.prevJump = input.jump;
+  state.events.length = n;
+}
+
 function applyLook(p: Player, input: PlayerInput): void {
   p.yaw = input.yaw;
   p.pitch = clamp(input.pitch, -1.45, 1.45);

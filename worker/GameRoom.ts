@@ -12,7 +12,7 @@
  */
 import { DurableObject } from 'cloudflare:workers';
 import { createBrain, botInputs, type BotBrain } from '../src/bots/bot';
-import { cleanName, decodeInput, roomPlayers, type RoomClientMsg, type RoomServerMsg } from '../src/net/protocol';
+import { cleanName, decodeInput, latch, NO_LATCH, roomPlayers, withLatched, type Latched, type RoomClientMsg, type RoomServerMsg } from '../src/net/protocol';
 import { encodeSnapshot } from '../src/net/snapshot';
 import { createGame, step } from '../src/sim/game';
 import type { Rng } from '../src/sim/rng';
@@ -22,13 +22,18 @@ import type { GameState, PlayerInput } from '../src/sim/types';
 import { NO_INPUT } from '../src/sim/types';
 
 const TICK_MS = 1000 / TICK_HZ;
-const TEAM_SIZES = [3, 5, 8] as const;
+/** 2 per side while multiplayer is being tested (owner, 2026-12-01). */
+const TEAM_SIZES = [2, 3, 5, 8] as const;
 
 interface Slot {
   ws: WebSocket;
   input: PlayerInput;
   hasInput: boolean;
   seq: number;
+  /** Presses seen since the last tick (see `latch`). */
+  latched: Latched;
+  /** Newest seq applied by the last tick: sent back as the ack. */
+  applied: number;
 }
 
 interface RoomEnv {
@@ -74,7 +79,9 @@ export class GameRoom extends DurableObject<RoomEnv> {
           const slot = this.slotByWs(server);
           if (slot) {
             const { seq, input } = decodeInput(ev.data as ArrayBuffer | Uint8Array);
+            if (seq < slot.seq) return; // out of order: an older packet
             slot.input = input;
+            slot.latched = latch(slot.latched, input);
             slot.hasInput = true;
             slot.seq = seq;
           }
@@ -123,7 +130,7 @@ export class GameRoom extends DurableObject<RoomEnv> {
     p.bot = false;
     p.name = cleanName(rawName, this.rng);
     this.brains.delete(id);
-    this.humans.set(id, { ws, input: NO_INPUT, hasInput: false, seq: 0 });
+    this.humans.set(id, { ws, input: NO_INPUT, hasInput: false, seq: 0, latched: NO_LATCH, applied: 0 });
     this.send(ws, { t: 'welcome', code: this.ctx.id.name?.replace(/^room-/, '') ?? '', playerId: id, seed: this.seed, teamSize: s.players.length / 2, players: roomPlayers(s) });
     this.broadcast({ t: 'joined', player: { id, name: p.name, team: p.team, bot: false } });
     this.heartbeat();
@@ -192,7 +199,11 @@ export class GameRoom extends DurableObject<RoomEnv> {
     while (n-- > 0) {
       const inputs: PlayerInput[] = s.players.map((p) => {
         const slot = this.humans.get(p.id);
-        return slot?.hasInput ? slot.input : NO_INPUT;
+        if (!slot?.hasInput) return NO_INPUT;
+        const input = withLatched(slot.input, slot.latched);
+        slot.latched = NO_LATCH;
+        slot.applied = slot.seq;
+        return input;
       });
       botInputs(s, this.brains, inputs);
       step(s, inputs);
@@ -203,7 +214,8 @@ export class GameRoom extends DurableObject<RoomEnv> {
         s.events.length = 0;
       }
       if (this.tickCount % 2 === 0) {
-        const buf = encodeSnapshot(s);
+        const acks = [...this.humans].map(([id, slot]) => ({ id, seq: slot.applied }));
+        const buf = encodeSnapshot(s, acks);
         for (const slot of this.humans.values()) {
           try {
             slot.ws.send(buf);

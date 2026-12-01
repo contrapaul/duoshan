@@ -50,11 +50,13 @@ export interface Snapshot {
   round: number; phaseT: number; slowT: number; timeScale: number;
   matchClock: number; roundT: number; backLine: number; suddenDeath: boolean;
   target: { x: number; y: number; z: number; t: number } | null;
+  /** Per human: the newest input sequence number the referee had applied by this tick. */
+  acks: { id: number; seq: number }[];
 }
 
-export function encodeSnapshot(s: GameState): ArrayBuffer {
+export function encodeSnapshot(s: GameState, acks: readonly { id: number; seq: number }[] = []): ArrayBuffer {
   const target = s.target;
-  const size = 1 + 4 + 1 + 2 + 2 + 7 + 7 + (target ? 7 : 0) + s.players.length * 33 + s.balls.length * 14;
+  const size = 1 + 4 + 1 + 2 + 2 + 7 + 7 + (target ? 7 : 0) + s.players.length * 33 + s.balls.length * 14 + 1 + acks.length * 5;
   const buf = new ArrayBuffer(size);
   const v = new DataView(buf);
   let o = 0;
@@ -111,6 +113,12 @@ export function encodeSnapshot(s: GameState): ArrayBuffer {
     v.setInt16(o, cm(b.vel.x), true); o += 2;
     v.setInt16(o, cm(b.vel.y), true); o += 2;
     v.setInt16(o, cm(b.vel.z), true); o += 2;
+  }
+  // Input acks for client-side prediction (u8 player id, u32 seq).
+  v.setUint8(o++, acks.length);
+  for (const a of acks) {
+    v.setUint8(o++, a.id);
+    v.setUint32(o, a.seq, true); o += 4;
   }
   return buf;
 }
@@ -174,7 +182,14 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot {
     const vz = v.getInt16(o, true) / 100; o += 2;
     balls.push({ id, x, y, z, vx, vy, vz, state: BALL_STATES[f & 15]!, type: BALL_TYPES[f >> 4]! });
   }
-  return { tick, phase, score, players, balls, round, phaseT, slowT, timeScale, matchClock, roundT, backLine, suddenDeath, target };
+  const acks: { id: number; seq: number }[] = [];
+  const na = o < v.byteLength ? v.getUint8(o++) : 0;
+  for (let i = 0; i < na; i++) {
+    const id = v.getUint8(o++);
+    acks.push({ id, seq: v.getUint32(o, true) });
+    o += 4;
+  }
+  return { tick, phase, score, players, balls, round, phaseT, slowT, timeScale, matchClock, roundT, backLine, suddenDeath, target, acks };
 }
 
 /** Rebuild an Action from the wire fields; sim-only extras use local context. */
@@ -234,6 +249,7 @@ export function applySnapshot(s: GameState, d: Snapshot): void {
     b.vel = { x: bs.vx, y: bs.vy, z: bs.vz };
     b.state = bs.state;
     b.type = bs.type;
+    b.holder = bs.state === 'held' ? (s.players.find((p) => p.held === bs.id)?.id ?? -1) : -1;
   }
 }
 

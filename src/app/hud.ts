@@ -90,7 +90,7 @@ export class Hud {
   private showFlash(text: string): void { this.flash = { text, t: 1.0 }; }
   private showBanner(text: string, t: number): void { this.banner = { text, t }; }
 
-  update(state: GameState, dt: number, perf: string, thirdPerson: boolean): void {
+  update(state: GameState, dt: number, perf: string): void {
     const me = state.players[this.local]!;
     const myTeam = me.team;
     // Match clock at top centre, with OVERTIME / SUDDEN DEATH under it (§5.1).
@@ -111,7 +111,7 @@ export class Hud {
     else if (me.life === 'out' && state.phase === 'play') {
       const queue = state.players.filter((q) => q.team === myTeam && q.life === 'out' && q.reviveT <= 0).sort((a, b) => a.outOrder - b.outOrder);
       const pos = queue.indexOf(me) + 1;
-      banner = me.reviveT > 0 ? 'Coming back in…' : `You're out · #${pos} to return when a teammate catches · watching from the bleachers (V: 1st/3rd person)`;
+      banner = me.reviveT > 0 ? 'Coming back in…' : `You're out · #${pos} in line`;
     }
     const b = $('banner');
     b.textContent = banner;
@@ -147,7 +147,7 @@ export class Hud {
     const ball = me.held >= 0 ? state.balls[me.held] : undefined;
     const held = $('held');
     const shield = me.action.kind === 'block' ? ' · SHIELD UP' : '';
-    held.textContent = ball ? `${ball.type.toUpperCase()} BALL${shield}` : me.life === 'active' ? 'empty hands: click or E to catch' : '';
+    held.textContent = ball ? `${ball.type.toUpperCase()} BALL${shield}` : '';
     held.className = ball ? `ball-${ball.type}` : '';
     const ring = $('charge');
     if (me.action.kind === 'aim' && ball) {
@@ -161,7 +161,7 @@ export class Hud {
     }
     $('crosshair').classList.toggle('catching', me.action.kind === 'catch');
     $('crosshair').classList.toggle('blocking', me.action.kind === 'block');
-    $('perf').textContent = `${perf} · ${thirdPerson ? '3rd' : '1st'} person (V)`;
+    $('perf').textContent = perf;
     // Slow motion and target status.
     const slow = state.fullSlow ? 'FULL SLOW MOTION' : state.slowT > 0 ? `SLOW-MO ${state.slowT.toFixed(1)}s` : '';
     const target = state.target ? `🎯 TARGET above the centerline · ${Math.ceil(state.target.t)}s · +100 Dodgecoins` : '';

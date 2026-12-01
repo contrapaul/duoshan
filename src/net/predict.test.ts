@@ -1,47 +1,73 @@
 import { describe, expect, it } from 'vitest';
-import { createGame } from '../sim/game';
-import { BALLS, GRAVITY, PLAYER } from '../sim/tuning';
-import { NO_INPUT } from '../sim/types';
-import { predictBall, predictLocal, PREDICT_MAX_S } from './predict';
+import { createGame, step } from '../sim/game';
+import { DT } from '../sim/tuning';
+import { NO_INPUT, type PlayerInput } from '../sim/types';
+import { LocalPredictor } from './predict';
 
-describe('online prediction (slice 2c)', () => {
-  it('moves a live ball along its velocity with its own gravity', () => {
-    const s = createGame({ seed: 1, teamSize: 1 });
-    const b = s.balls[0]!;
-    Object.assign(b, { state: 'live', pos: { x: 0, y: 2, z: 0 }, vel: { x: 12, y: 0, z: 0 } });
-    const p = predictBall(b, 0.03)!;
-    expect(p.x).toBeCloseTo(0.36, 5);
-    expect(p.y).toBeCloseTo(2 - 0.5 * GRAVITY * BALLS[b.type].gravityScale * 0.03 * 0.03, 5);
-  });
+function playing() {
+  const s = createGame({ seed: 3, teamSize: 2, humans: [0] });
+  s.phase = 'play';
+  return s;
+}
 
-  it('leaves a resting or held ball to normal interpolation', () => {
-    const s = createGame({ seed: 1, teamSize: 1 });
-    expect(predictBall(s.balls[0]!, 0.03)).toBeUndefined();
-  });
-
-  it('caps the prediction time so a stalled connection does not fling the ball', () => {
-    const s = createGame({ seed: 1, teamSize: 1 });
-    const b = s.balls[0]!;
-    Object.assign(b, { state: 'live', pos: { x: 0, y: 5, z: 0 }, vel: { x: 10, y: 0, z: 0 } });
-    expect(predictBall(b, 5)!.x).toBeCloseTo(10 * PREDICT_MAX_S, 5);
-  });
-
-  it('moves the local player toward its input at run speed', () => {
-    const s = createGame({ seed: 1, teamSize: 1 });
+describe('LocalPredictor', () => {
+  it('moves you at once, before the referee has seen the input', () => {
+    const s = playing();
     const me = s.players[0]!;
-    me.pos = { x: -3, y: 0, z: 0 };
-    me.vel = { x: 0, y: 0, z: 0 };
-    me.onGround = true;
-    // yaw 0 faces +x in the sim's convention (viewDir).
-    const p = predictLocal(me, { ...NO_INPUT, moveZ: 1, yaw: 0 }, 0.02)!;
-    expect(p.x).toBeCloseTo(-3 + PLAYER.runSpeed * 0.02, 5);
-    expect(p.z).toBeCloseTo(0, 5);
+    const pr = new LocalPredictor();
+    pr.reconcile(s, me, -1);
+    const start = { ...me.pos };
+    const fwd: PlayerInput = { ...NO_INPUT, moveZ: 1, yaw: me.yaw };
+    for (let i = 0; i < 30; i++) pr.advance(s, i, fwd, DT);
+    const d = pr.display!;
+    expect(Math.hypot(d.x - start.x, d.z - start.z)).toBeGreaterThan(1.5); // 0.5 s at run speed
   });
 
-  it('does not predict a tripped or knocked-out player', () => {
-    const s = createGame({ seed: 1, teamSize: 1 });
+  it('matches the referee exactly when the referee applied the same inputs', () => {
+    const server = playing();
+    const client = playing();
+    const pr = new LocalPredictor();
+    pr.reconcile(client, client.players[0]!, -1);
+    const inputs: PlayerInput[] = [];
+    for (let i = 0; i < 40; i++) inputs.push({ ...NO_INPUT, moveZ: 1, moveX: i > 20 ? 1 : 0, yaw: 0.3, sprint: i > 10 });
+    // Client predicts all 40; the referee has only applied the first 25 so far.
+    inputs.forEach((inp, i) => pr.advance(client, i, inp, DT));
+    const ahead = pr.display!;
+    for (let i = 0; i < 25; i++) {
+      const all = server.players.map(() => NO_INPUT);
+      all[0] = inputs[i]!;
+      step(server, all);
+    }
+    pr.reconcile(client, server.players[0]!, 24);
+    const after = pr.display!;
+    // Replaying 25..39 from the referee's state lands where we already were.
+    expect(Math.hypot(after.x - ahead.x, after.z - ahead.z)).toBeLessThan(0.01);
+  });
+
+  it('fades a correction out instead of jumping', () => {
+    const s = playing();
     const me = s.players[0]!;
-    me.life = 'tripped';
-    expect(predictLocal(me, { ...NO_INPUT, moveZ: 1 }, 0.02)).toBeUndefined();
+    const pr = new LocalPredictor();
+    pr.reconcile(s, me, -1);
+    pr.advance(s, 0, NO_INPUT, DT);
+    const shifted = structuredClone(me);
+    shifted.pos.x += 0.5; // the referee disagrees by 0.5 m
+    const before = pr.display!;
+    pr.reconcile(s, shifted, 0);
+    expect(pr.display!.x).toBeCloseTo(before.x, 5); // no visible jump
+    for (let i = 1; i < 30; i++) pr.advance(s, i, NO_INPUT, DT);
+    expect(Math.abs(pr.display!.x - shifted.pos.x)).toBeLessThan(0.01); // settled on the referee
+  });
+
+  it('snaps on a teleport (respawn, round reset)', () => {
+    const s = playing();
+    const me = s.players[0]!;
+    const pr = new LocalPredictor();
+    pr.reconcile(s, me, -1);
+    pr.advance(s, 0, NO_INPUT, DT);
+    const moved = structuredClone(me);
+    moved.pos.x += 8;
+    pr.reconcile(s, moved, 0);
+    expect(pr.display!.x).toBeCloseTo(moved.pos.x, 5);
   });
 });
