@@ -76,15 +76,11 @@ export class GameRoom extends DurableObject<RoomEnv> {
         } else if (this.pending.has(server)) {
           // Input before hello is dropped; the client waits for welcome first.
         } else {
-          const slot = this.slotByWs(server);
-          if (slot) {
-            const { seq, input } = decodeInput(ev.data as ArrayBuffer | Uint8Array);
-            if (seq < slot.seq) return; // out of order: an older packet
-            slot.input = input;
-            slot.latched = latch(slot.latched, input);
-            slot.hasInput = true;
-            slot.seq = seq;
-          }
+          // Binary frames can arrive as a Blob (local wrangler does this), not
+          // only an ArrayBuffer.
+          const data = ev.data as ArrayBuffer | Uint8Array | Blob;
+          if ('arrayBuffer' in data) void data.arrayBuffer().then((buf) => this.onInput(server, buf));
+          else this.onInput(server, data);
         }
       } catch (err) {
         // A malformed packet must not kill the room: drop it and move on.
@@ -186,6 +182,21 @@ export class GameRoom extends DurableObject<RoomEnv> {
   private stopLoop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
+  }
+
+  private onInput(ws: WebSocket, data: ArrayBuffer | Uint8Array): void {
+    const slot = this.slotByWs(ws);
+    if (!slot) return;
+    try {
+      const { seq, input } = decodeInput(data);
+      if (seq < slot.seq) return; // out of order: an older packet
+      slot.input = input;
+      slot.latched = latch(slot.latched, input);
+      slot.hasInput = true;
+      slot.seq = seq;
+    } catch (err) {
+      console.error(`room ${this.ctx.id.name} bad input`, err);
+    }
   }
 
   private onTimer(): void {

@@ -88,11 +88,12 @@ export function withLatched(input: PlayerInput, l: Latched): PlayerInput {
 }
 
 export function decodeInput(buf: ArrayBuffer | Uint8Array): { seq: number; input: PlayerInput } {
-  // Runtimes deliver binary WS data as either an ArrayBuffer (production)
-  // or a Uint8Array (miniflare local): normalize to a DataView.
-  const v = buf instanceof ArrayBuffer
-    ? new DataView(buf)
-    : new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  // Runtimes deliver binary WS data as either an ArrayBuffer or a Uint8Array,
+  // and local wrangler's ArrayBuffer comes from another realm, so
+  // `instanceof ArrayBuffer` cannot tell them apart: ask for a view instead.
+  const v = ArrayBuffer.isView(buf)
+    ? new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
+    : new DataView(buf);
   const seq = v.getUint32(1, true);
   return {
     seq,

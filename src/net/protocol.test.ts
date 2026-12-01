@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import type { Rng } from '../sim/rng';
 import type { PlayerInput } from '../sim/types';
@@ -75,6 +76,15 @@ describe('binary input codec', () => {
     expect(out.moveX).toBe(1);
     expect(out.moveZ).toBe(-1);
     expect(out.pitch).toBeLessThanOrEqual(1.6);
+  });
+
+  it('decodes a buffer from another realm (local wrangler hands these over)', () => {
+    const bytes = new Uint8Array(encodeInput(42, input({ moveX: 1 })));
+    const foreign = runInNewContext('new ArrayBuffer(12)') as ArrayBuffer;
+    new Uint8Array(foreign).set(bytes);
+    const { seq, input: out } = decodeInput(foreign);
+    expect(seq).toBe(42);
+    expect(out.moveX).toBe(1);
   });
 });
 

@@ -7,7 +7,8 @@
  * 2. GET  /api/rooms/CODE     → status row
  * 3. two WebSocket players join /rt/room?code=CODE, say hello
  *    → each must get a welcome (distinct slots, teams balanced)
- * 4. each sends input packets at 30 Hz; both must receive binary snapshots
+ * 4. each sends input packets at 30 Hz; both must receive binary snapshots,
+ *    with acks showing the referee applied those inputs,
  *    and JSON events, with ticks advancing; the Phase 2b HUD fields (round,
  *    time scale, per-player block layout, exact byte length) are decoded
  *
@@ -39,7 +40,7 @@ ok(status.code === code && status.team_size === 2 && status.seats === 4, `room s
 // 3. two players
 function play(name) {
   const ws = new WebSocket(`${base.replace('http', 'ws')}/rt/room?code=${code}`);
-  const state = { welcome: null, snaps: 0, firstTick: null, lastTick: null, layoutErr: null, events: [], joined: 0, left: -1, closed: false, err: null };
+  const state = { welcome: null, snaps: 0, firstTick: null, lastTick: null, layoutErr: null, ack: -1, events: [], joined: 0, left: -1, closed: false, err: null };
   ws.binaryType = 'arraybuffer';
   ws.onmessage = (ev) => {
     if (typeof ev.data === 'string') {
@@ -64,6 +65,9 @@ function play(name) {
       const expected = acksAt + 1 + v.getUint8(acksAt) * 5; // input acks: u8 count, then (u8 id, u32 seq)
       if (ev.data.byteLength !== expected) {
         state.layoutErr = state.layoutErr ?? `${ev.data.byteLength} != ${expected}`;
+      }
+      for (let i = 0; i < v.getUint8(acksAt); i++) {
+        if (v.getUint8(acksAt + 1 + 5 * i) === state.welcome?.playerId) state.ack = v.getUint32(acksAt + 2 + 5 * i, true);
       }
       const base = 24 + (hasTarget ? 7 : 0);
       for (let i = 0; i < np; i++) {
@@ -115,6 +119,7 @@ for (const [i, p] of [p1, p2].entries()) {
   ok(p.state.snaps > 50, `player ${i + 1}: ${p.state.snaps} snapshots in ~4s (want >50)`);
   ok(p.state.layoutErr === null, `player ${i + 1}: snapshot layout intact (2b fields, LE pinned)${p.state.layoutErr ? ` (${p.state.layoutErr})` : ''}`);
   ok(p.state.lastTick !== null && p.state.lastTick > p.state.firstTick, `player ${i + 1}: ticks advanced ${p.state.firstTick}→${p.state.lastTick}`);
+  ok(p.state.ack > 50, `player ${i + 1}: referee applied our inputs (ack seq ${p.state.ack})`);
   ok(p.state.joined >= 1, `player ${i + 1}: saw ${p.state.joined} join broadcast(s)`);
 }
 ok(p1.state.events.length > 0 || p2.state.events.length > 0, `events flowed (${p1.state.events.length + p2.state.events.length} events)`);
