@@ -120,3 +120,25 @@ export function placeBalls(f: Frame): { x: number; y: number; z: number }[] {
   }
   return out;
 }
+
+/**
+ * Referee events wait here until the snapshot being drawn includes them. They
+ * are sent the tick they happen, before that tick's snapshot, so they are
+ * tagged one tick after the newest snapshot received; any later snapshot
+ * already shows their effect. Playing a knockout earlier would find the player
+ * still standing in the drawn state, and the view would drop the new ragdoll.
+ */
+export class EventQueue<E> {
+  private q: { tick: number; events: E[] }[] = [];
+
+  push(newestTick: number, events: E[]): void {
+    this.q.push({ tick: newestTick + 1, events });
+  }
+
+  /** Event batches the drawn snapshot (`drawnTick`) has reached, oldest first. */
+  due(drawnTick: number): E[][] {
+    const out: E[][] = [];
+    while (this.q.length > 0 && this.q[0]!.tick <= drawnTick) out.push(this.q.shift()!.events);
+    return out;
+  }
+}

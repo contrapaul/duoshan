@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { createGame } from '../sim/game';
+import { botInputs, createBrain } from '../bots/bot';
+import { createGame, step } from '../sim/game';
+import { NO_INPUT, type SimEvent } from '../sim/types';
 import { decodeSnapshot, encodeSnapshot, type Snapshot } from './snapshot';
-import { MAX_DELAY_MS, placePlayers, SnapBuffer } from './interp';
+import { EventQueue, MAX_DELAY_MS, placePlayers, SnapBuffer } from './interp';
 
 const TICK_MS = 1000 / 60;
 
@@ -68,5 +70,44 @@ describe('SnapBuffer', () => {
     buf.push(snapAt(8, 0), 5);
     buf.push(snapAt(10, 1), 6);
     expect(buf.newest!.tick).toBe(10);
+  });
+});
+
+describe('EventQueue', () => {
+  it('plays a knockout only once the drawn snapshot shows the player out', () => {
+    // A real bot match, sent the way the referee sends it: events every tick, a snapshot every 2.
+    const s = createGame({ seed: 4, teamSize: 2 });
+    const brains = new Map(s.players.map((p) => [p.id, createBrain(p, 'medium', 4)]));
+    const wire: { at: number; snap?: Snapshot; events?: SimEvent[] }[] = [];
+    let at = 0;
+    for (let t = 0; t < 60 * 60; t++) {
+      const inputs = s.players.map(() => NO_INPUT);
+      botInputs(s, brains, inputs);
+      step(s, inputs);
+      at = Math.max(at, 40 + s.tick * TICK_MS + (t % 7 === 0 ? 120 : 0)); // in order, sometimes late
+      if (s.events.length > 0) { wire.push({ at, events: [...s.events] }); s.events.length = 0; }
+      if (s.tick % 2 === 0) wire.push({ at, snap: decodeSnapshot(encodeSnapshot(s)) });
+    }
+    const buf = new SnapBuffer();
+    const q = new EventQueue<SimEvent>();
+    let k = 0;
+    let kos = 0;
+    for (let now = 0; k < wire.length; now += TICK_MS) {
+      while (k < wire.length && wire[k]!.at <= now) {
+        const m = wire[k++]!;
+        if (m.snap) buf.push(m.snap, m.at);
+        else q.push(buf.newest?.tick ?? 0, m.events!);
+      }
+      const f = buf.frame(now, TICK_MS);
+      if (!f) continue;
+      for (const events of q.due(f.a.tick)) {
+        for (const e of events) {
+          if (e.t !== 'ko') continue;
+          kos++;
+          expect(f.a.players[e.player]!.life).toBe('out');
+        }
+      }
+    }
+    expect(kos).toBeGreaterThan(0);
   });
 });

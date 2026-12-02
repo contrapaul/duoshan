@@ -14,7 +14,7 @@ import type { Quality } from '../render/scene';
 import { applySnapshot } from '../net/snapshot';
 import { LocalPredictor } from '../net/predict';
 import { CommandClock } from '../net/commands';
-import { placeBalls, placePlayers, SnapBuffer } from '../net/interp';
+import { EventQueue, placeBalls, placePlayers, SnapBuffer } from '../net/interp';
 import type { Snapshot } from '../net/snapshot';
 import { playEvents, unlockAudio } from './audio';
 import { Hud } from './hud';
@@ -316,7 +316,7 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
   let fixMax = 0, inputLag = 0, netT = 0, netText = 'online';
   let drawn: Snapshot | undefined;
   // Events wait until the drawn time reaches the tick they happened on.
-  const pendingEvents: { tick: number; events: SimEvent[] }[] = [];
+  const pendingEvents = new EventQueue<SimEvent>();
   let raf = 0;
   let last = performance.now();
 
@@ -406,7 +406,7 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
           }
           const f = buffer.frame(now, dt * 1000);
           if (f && f.a !== drawn) { applySnapshot(state, f.a); drawn = f.a; }
-          while (f && pendingEvents.length > 0 && pendingEvents[0]!.tick <= f.tick) handleEvents(pendingEvents.shift()!.events);
+          if (drawn) for (const events of pendingEvents.due(drawn.tick)) handleEvents(events);
           if (latest) overlaySelf(state, latest, predictor, myId);
           const pred = {
             local: predictor.display,
@@ -445,7 +445,7 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
     onEvents: (events) => {
       if (!state || !view || !h) return;
       // They happened just after the newest snapshot: play them when the drawn time gets there.
-      pendingEvents.push({ tick: (buffer.newest?.tick ?? 0) + 1, events });
+      pendingEvents.push(buffer.newest?.tick ?? 0, events);
     },    onRoster: (msg) => {
       if (!state) return;
       if (msg.t === 'joined') {
