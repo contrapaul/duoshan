@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { spectatorSeats, type Seat } from '../sim/arena';
 import { eyePos } from '../sim/game';
 import { lerp, rightDir, v3, viewDir } from '../sim/math';
-import { BALLS } from '../sim/tuning';
+import { BALLS, RULES } from '../sim/tuning';
 import type { Ball, GameState, Player, SimEvent } from '../sim/types';
 import { applyPose, createCharacter, createFpArms, poseFpArms, setOutline, type Character, type FpArms } from './character';
 import { computePose } from '../anim/clips';
@@ -26,8 +26,6 @@ const IDLE_ANIM: AnimInput = {
   airborne: false, dashT: -1, dashSide: 0, holding: false, action: 'none', actionT: 0, windup: 0.25, sitting: false,
 };
 
-/** A knocked-out ragdoll lies there this long (the kill camera watches it), then the player moves to the bleachers. */
-const KILL_CAM_SECONDS = 3;
 const OPPONENT = 0xff2d2d;
 
 export interface Snap {
@@ -180,7 +178,7 @@ export class GameView {
       if (rd.kind === 'trip') {
         if (p.life === 'tripped') this.ragdollWorld.pin(rd.r, p.pos.x, p.pos.z);
         else { this.ragdollWorld.remove(rd.r); this.ragdolls.delete(id); }
-      } else if (p.life !== 'out' || rd.r.age > KILL_CAM_SECONDS) {
+      } else if (p.life !== 'out' || rd.r.age > RULES.koRagdollSeconds) {
         this.ragdollWorld.remove(rd.r);
         this.ragdolls.delete(id);
       }

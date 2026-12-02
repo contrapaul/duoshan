@@ -128,6 +128,12 @@ export const RULES = {
   roundEndPause: 3,
   countdown: 2,
   reviveDelay: 1.0,
+  /**
+   * Classic: a knocked-out player lies on the court as a ragdoll this long,
+   * then takes a seat on the bench (owner, 2026-12-02). Modes with respawn
+   * will use their own value.
+   */
+  koRagdollSeconds: 5,
   spawnProtection: 1.0,
   /** Match length in real seconds (§5.1 match end). */
   matchSeconds: 600,
