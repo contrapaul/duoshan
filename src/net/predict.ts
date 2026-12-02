@@ -1,14 +1,15 @@
 /**
  * Client-side prediction of your own player in online play. Pure: no DOM.
  *
- * Your movement runs locally every frame through the sim's own movement code
- * (`stepOwnMovement`), so it responds at once instead of a round trip later.
+ * Your movement and actions (charge, block, pickup, catch) run locally every
+ * tick through the sim's own code (`stepOwnPlayer`), so they respond at once
+ * instead of a round trip later.
  * Each snapshot says which of your inputs the referee has applied (the ack).
  * The predictor restarts from the referee's position at that input, replays
  * the inputs sent since, and eases out any small difference so a correction
  * never shows as a jump. The referee stays authoritative.
  */
-import { stepOwnMovement } from '../sim/game';
+import { stepOwnPlayer } from '../sim/game';
 import { DT } from '../sim/tuning';
 import type { GameState, Player, PlayerInput } from '../sim/types';
 import type { Vec3 } from '../sim/math';
@@ -43,6 +44,11 @@ export class LocalPredictor {
   private offset = { x: 0, y: 0, z: 0 };
   /** How far the last snapshot moved your prediction, metres (the on-screen "fix" readout). */
   lastCorrection = 0;
+  /**
+   * The aim you released when the prediction threw: shown (with the ball in
+   * hand) until the referee's throw arrives, so the arm does not drop first.
+   */
+  thrownFrom: Player['action'] | undefined;
 
   /** The predicted player, or undefined before the first snapshot. */
   get player(): Player | undefined {
@@ -64,7 +70,7 @@ export class LocalPredictor {
   advance(ctx: GameState, seq: number, input: PlayerInput, dt: number): void {
     const p = this.self;
     if (!p) return;
-    this.acc = run(ctx, p, input, dt, this.acc);
+    this.acc = this.run(ctx, p, input, dt, this.acc);
     this.sent.push({ seq, input, dt, after: clone(p), acc: this.acc });
     if (this.sent.length > MAX_PENDING) this.sent.shift();
     const k = Math.exp(-SMOOTH * dt);
@@ -89,13 +95,14 @@ export class LocalPredictor {
     base.tripT = server.tripT;
     base.action = structuredClone(server.action);
     base.held = server.held;
+    if (server.held < 0) this.thrownFrom = undefined;
     if (server.slideT <= 0) base.slideT = 0;
     else if (base.slideT <= 0) base.slideT = server.slideT;
     // Replay everything sent after the ack.
     if (i >= 0) this.sent.splice(0, i + 1);
     else this.sent = this.sent.filter((s) => s.seq > ack);
     for (const s of this.sent) {
-      acc = run(ctx, base, s.input, s.dt, acc);
+      acc = this.run(ctx, base, s.input, s.dt, acc);
       s.after = clone(base);
       s.acc = acc;
     }
@@ -107,15 +114,17 @@ export class LocalPredictor {
     if (Math.hypot(ox, oy, oz) > SNAP_M || base.life !== 'active') this.offset = { x: 0, y: 0, z: 0 };
     else this.offset = { x: ox, y: oy, z: oz };
   }
-}
 
-/** Step `p` by `dt` seconds of real time in whole ticks; returns the leftover. */
-function run(ctx: GameState, p: Player, input: PlayerInput, dt: number, acc: number): number {
-  acc += dt;
-  ctx.dt = DT * ctx.timeScale;
-  while (acc >= DT) {
-    stepOwnMovement(ctx, p, input);
-    acc -= DT;
+  /** Step `p` by `dt` seconds of real time in whole ticks; returns the leftover. */
+  private run(ctx: GameState, p: Player, input: PlayerInput, dt: number, acc: number): number {
+    acc += dt;
+    ctx.dt = DT * ctx.timeScale;
+    while (acc >= DT) {
+      const aim = p.action.kind === 'aim' && p.held >= 0 ? structuredClone(p.action) : undefined;
+      stepOwnPlayer(ctx, p, input);
+      if (aim && p.held < 0) this.thrownFrom = aim;
+      acc -= DT;
+    }
+    return acc;
   }
-  return acc;
 }

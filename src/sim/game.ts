@@ -303,14 +303,28 @@ function updateTarget(state: GameState): void {
 }
 
 /**
- * One tick of the local player's own movement, for client-side prediction
- * (online play). Same code path as `step` for look and movement, without
- * player-to-player collisions, actions or balls. Events are discarded.
+ * One tick of the local player's own movement and actions (charge, block,
+ * pickup, catch), for client-side prediction in online play. Same code path
+ * as `step` for that player, without player-to-player collisions or ball
+ * flight. Actions run against a scratch copy of the balls and the random
+ * stream: a predicted pickup or throw changes only `p`, never the shared
+ * state, because the referee owns the balls. Events are discarded.
  */
-export function stepOwnMovement(state: GameState, p: Player, input: PlayerInput): void {
+export function stepOwnPlayer(state: GameState, p: Player, input: PlayerInput): void {
   const n = state.events.length;
   applyLook(p, input);
-  if (p.life !== 'out' && (state.phase === 'play' || state.phase === 'round_end')) movePlayer(state, p, input);
+  if (p.life === 'out') return;
+  if (state.phase === 'play' || state.phase === 'round_end') movePlayer(state, p, input);
+  if (state.phase === 'play' && p.life === 'active') {
+    const { balls, rng } = state;
+    state.balls = balls.map((b) => ({ ...b, pos: copy(b.pos), vel: copy(b.vel) }));
+    state.rng = { ...rng };
+    updateActions(state, p, input);
+    state.balls = balls;
+    state.rng = rng;
+  }
+  p.prevPrimary = input.primary;
+  p.prevUse = input.use;
   p.prevJump = input.jump;
   state.events.length = n;
 }

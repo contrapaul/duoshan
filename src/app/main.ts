@@ -246,8 +246,9 @@ async function start(): Promise<void> {
  */
 /**
  * Draw yourself in the present: the newest referee state for everything about
- * you, with position and movement from local prediction. Also keep the ball
- * you hold in your hand (the drawn snapshot may be from just before the pickup).
+ * you, with position, movement and actions (charge, block, pickup) from local
+ * prediction. Also keep the ball you hold in your hand (the drawn snapshot may
+ * be from just before the pickup).
  */
 function overlaySelf(state: GameState, latest: GameState, predictor: LocalPredictor, myId: number): void {
   const me = structuredClone(latest.players[myId]!);
@@ -259,6 +260,13 @@ function overlaySelf(state: GameState, latest: GameState, predictor: LocalPredic
     me.sprinting = p.sprinting;
     me.crouching = p.crouching;
     me.slideT = p.slideT;
+    me.action = structuredClone(p.action);
+    me.held = p.held;
+    // Released, but the referee's throw has not arrived: hold the final aim, ball in hand.
+    if (p.held < 0 && latest.players[myId]!.held >= 0 && predictor.thrownFrom) {
+      me.held = latest.players[myId]!.held;
+      me.action = structuredClone(predictor.thrownFrom);
+    }
   }
   state.players[myId] = me;
   if (me.held >= 0) {

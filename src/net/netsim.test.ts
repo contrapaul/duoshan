@@ -100,6 +100,7 @@ describe('online movement over a fake network', () => {
     ['far away, 40 ms jitter', { fps: 60, pingMs: 180, jitterMs: 40, timerLateMs: 0 }],
     ['far away, 120 fps, 40 ms jitter', { fps: 120, pingMs: 180, jitterMs: 40, timerLateMs: 0 }],
     ['far away, jitter, late referee timer', { fps: 60, pingMs: 180, jitterMs: 40, timerLateMs: 30 }],
+    ['VPN, 300 ms ping, 150 ms jitter', { fps: 60, pingMs: 300, jitterMs: 150, timerLateMs: 0 }],
   ])('%s: the referee agrees with the prediction', (_name, net) => {
     const { corrections: c, depth } = play(net);
     const max = Math.max(...c);

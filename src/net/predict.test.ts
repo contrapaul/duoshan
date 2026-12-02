@@ -71,3 +71,59 @@ describe('LocalPredictor', () => {
     expect(pr.display!.x).toBeCloseTo(moved.pos.x, 5);
   });
 });
+
+describe('LocalPredictor actions', () => {
+  function withBall(s: ReturnType<typeof playing>) {
+    const me = s.players[0]!;
+    const b = s.balls[0]!;
+    b.state = 'held'; b.holder = 0; me.held = 0;
+    return s;
+  }
+  const aimInput = (primary: boolean): PlayerInput => ({ ...NO_INPUT, primary, yaw: 0 });
+
+  it('charges a throw at once, tick by tick', () => {
+    const s = withBall(playing());
+    const pr = new LocalPredictor();
+    pr.reconcile(s, s.players[0]!, -1);
+    for (let i = 0; i < 20; i++) pr.advance(s, i, aimInput(true), DT);
+    const a = pr.player!.action;
+    expect(a.kind).toBe('aim');
+    expect(a.kind === 'aim' && a.t).toBeCloseTo(20 * DT, 5);
+  });
+
+  it('matches the referee charge exactly after replay', () => {
+    const server = withBall(playing());
+    const client = withBall(playing());
+    const pr = new LocalPredictor();
+    pr.reconcile(client, client.players[0]!, -1);
+    for (let i = 0; i < 30; i++) pr.advance(client, i, aimInput(true), DT);
+    for (let i = 0; i < 12; i++) {
+      const all = server.players.map(() => NO_INPUT);
+      all[0] = aimInput(true);
+      step(server, all);
+    }
+    pr.reconcile(client, server.players[0]!, 11);
+    const a = pr.player!.action;
+    expect(a.kind === 'aim' && a.t).toBeCloseTo(30 * DT, 5);
+  });
+
+  it('predicts a pickup without touching the shared balls, and holds the aim after a throw until the referee throws', () => {
+    const s = playing();
+    const me = s.players[0]!;
+    const b = s.balls[0]!;
+    b.state = 'rest'; b.pos = { x: me.pos.x, y: 0.15, z: me.pos.z + 0.3 }; b.vel = { x: 0, y: 0, z: 0 };
+    const pr = new LocalPredictor();
+    pr.reconcile(s, me, -1);
+    let seq = 0;
+    pr.advance(s, seq++, { ...NO_INPUT, use: true, yaw: 0 }, DT);
+    for (let i = 0; i < 60 && pr.player!.held < 0; i++) pr.advance(s, seq++, { ...NO_INPUT, yaw: 0 }, DT);
+    expect(pr.player!.held).toBe(0);
+    expect(b.state).toBe('rest'); // the referee's ball is untouched
+    // Aim, release: the prediction throws, the aim is remembered.
+    for (let i = 0; i < 40; i++) pr.advance(s, seq++, aimInput(true), DT);
+    for (let i = 0; i < 10; i++) pr.advance(s, seq++, aimInput(false), DT);
+    expect(pr.player!.held).toBe(-1);
+    expect(pr.thrownFrom?.kind).toBe('aim');
+    expect(b.state).toBe('rest');
+  });
+});
