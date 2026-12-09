@@ -55,13 +55,13 @@ export function createGame(opts: GameOptions): GameState {
       bot: !humans.has(i),
       pos: v3(), vel: v3(), yaw: 0, pitch: 0,
       onGround: true, crouching: false, sprinting: false,
-      slideT: 0, slideCooldown: 0,
+      slideT: 0, slideCooldown: 0, diveT: 0, diveCooldown: 0,
       stamina: PLAYER.staminaMax, staminaIdle: 0,
       life: 'active', tripT: 0, tripImmuneT: 0, outOrder: 0, reviveT: 0, protectT: 0,
       held: -1,
       action: { kind: 'none' }, catchCooldown: 0, dashCooldown: 0,
       forceT: 0, forceDur: 0, forceVel: v3(),
-      prevPrimary: false, prevUse: false, useShield: false, prevJump: false,
+      prevPrimary: false, prevUse: false, useShield: false, prevJump: false, prevDodge: false,
       kos: 0, catches: 0, blocks: 0, coins: 0, score: 0,
     });
   }
@@ -111,7 +111,7 @@ export function resetRound(state: GameState): void {
     p.life = 'active';
     p.tripT = 0; p.tripImmuneT = 0; p.reviveT = 0; p.protectT = 0; p.outOrder = 0;
     p.held = -1; p.action = { kind: 'none' };
-    p.slideT = 0; p.slideCooldown = 0; p.stamina = PLAYER.staminaMax;
+    p.slideT = 0; p.slideCooldown = 0; p.diveT = 0; p.diveCooldown = 0; p.stamina = PLAYER.staminaMax;
     p.dashCooldown = 0; p.forceT = 0;
     p.crouching = false; p.sprinting = false; p.onGround = true;
   }
@@ -137,10 +137,10 @@ function ballSpawn(arena: ArenaDef, r: number, z: number): Vec3 {
 // Geometry helpers (also used by bots and the renderer)
 
 export const playerHeight = (p: Player): number =>
-  p.life === 'tripped' ? 0.5 : p.crouching || p.slideT > 0 ? PLAYER.crouchHeight : PLAYER.height;
+  p.life === 'tripped' ? 0.5 : p.diveT > 0 ? PLAYER.diveHeight : p.crouching || p.slideT > 0 ? PLAYER.crouchHeight : PLAYER.height;
 
 export function eyePos(p: Player): Vec3 {
-  const h = p.crouching || p.slideT > 0 ? PLAYER.eyeCrouch : PLAYER.eyeStand;
+  const h = p.crouching || p.slideT > 0 || p.diveT > 0 ? PLAYER.eyeCrouch : PLAYER.eyeStand;
   return v3(p.pos.x, p.pos.y + h, p.pos.z);
 }
 
@@ -248,6 +248,7 @@ export function step(state: GameState, inputs: readonly PlayerInput[]): SimEvent
       p.prevPrimary = input.primary;
       p.prevUse = input.use;
       p.prevJump = input.jump;
+      p.prevDodge = input.dodge;
     }
   }
   if (playing) {
@@ -326,6 +327,7 @@ export function stepOwnPlayer(state: GameState, p: Player, input: PlayerInput): 
   p.prevPrimary = input.primary;
   p.prevUse = input.use;
   p.prevJump = input.jump;
+  p.prevDodge = input.dodge;
   state.events.length = n;
 }
 
@@ -341,9 +343,15 @@ function movePlayer(state: GameState, p: Player, input: PlayerInput | undefined)
   const DT = state.dt;
   p.slideCooldown = Math.max(0, p.slideCooldown - DT);
   p.dashCooldown = Math.max(0, p.dashCooldown - DT);
+  p.diveCooldown = Math.max(0, p.diveCooldown - DT);
   p.protectT = Math.max(0, p.protectT - DT);
   p.tripImmuneT = Math.max(0, p.tripImmuneT - DT);
   const horizSpeed = lenXZ(p.vel);
+  // Not from block stance: the shield's cost is mobility (§4.3.3).
+  if (input?.dodge && !p.prevDodge && p.action.kind !== 'block' && state.phase === 'play' && p.life === 'active' && p.onGround &&
+      p.diveT <= 0 && p.slideT <= 0 && p.forceT <= 0 && p.diveCooldown <= 0 && p.stamina >= PLAYER.diveStaminaCost) {
+    startDive(state, p, input);
+  }
   const blocking = p.action.kind === 'block';
 
   if (p.life === 'tripped') {
@@ -359,6 +367,14 @@ function movePlayer(state: GameState, p: Player, input: PlayerInput | undefined)
       p.tripImmuneT = PLAYER.tripImmunity;
       state.events.push({ t: 'getup', player: p.id });
     }
+  } else if (p.diveT > 0) {
+    // Committed: no steering. Full speed in flight, slowing through the roll.
+    p.diveT = Math.max(0, p.diveT - DT);
+    const roll = clamp((1 - p.diveT / PLAYER.diveTime - PLAYER.diveFlight) / (1 - PLAYER.diveFlight), 0, 1);
+    const k = lerp(PLAYER.diveSpeed, PLAYER.diveExitSpeed, roll) / PLAYER.diveSpeed;
+    p.vel.x = p.forceVel.x * k;
+    p.vel.z = p.forceVel.z * k;
+    if (p.diveT <= 0) p.diveCooldown = PLAYER.diveCooldown;
   } else if (p.forceT > 0) {
     // Dash or shove: forced velocity that eases out.
     p.forceT -= DT;
@@ -390,7 +406,8 @@ function movePlayer(state: GameState, p: Player, input: PlayerInput | undefined)
       p.sprinting = false;
     } else {
       p.sprinting = input.sprint && input.moveZ > 0.1 && p.stamina > 0 && !wantCrouch && !blocking;
-      const max = blocking ? PLAYER.walkSpeed : wantCrouch ? PLAYER.crouchSpeed : p.sprinting ? PLAYER.sprintSpeed : PLAYER.runSpeed;
+      const max = blocking ? PLAYER.walkSpeed : wantCrouch ? PLAYER.crouchSpeed : p.sprinting
+        ? clamp(horizSpeed + PLAYER.sprintAccel * DT, PLAYER.runSpeed, PLAYER.sprintSpeed) : PLAYER.runSpeed;
       const f = viewDir(p.yaw, 0);
       const r = rightDir(p.yaw);
       let wx = f.x * input.moveZ + r.x * input.moveX;
@@ -446,6 +463,24 @@ function movePlayer(state: GameState, p: Player, input: PlayerInput | undefined)
     p.onGround = true;
   }
   collidePlayerWorld(state, p, prevY);
+}
+
+/** Tumble dodge (§4.2): dive in the held direction, hands busy until you are back on your feet. A held ball stays held. */
+function startDive(state: GameState, p: Player, input: PlayerInput): void {
+  const f = viewDir(p.yaw, 0);
+  const r = rightDir(p.yaw);
+  const still = Math.hypot(input.moveX, input.moveZ) < 0.1;
+  const mz = still ? 1 : input.moveZ;
+  const d = norm(v3(f.x * mz + r.x * input.moveX, 0, f.z * mz + r.z * input.moveX));
+  p.forceVel = scale(d, PLAYER.diveSpeed);
+  p.diveT = PLAYER.diveTime;
+  p.stamina -= PLAYER.diveStaminaCost;
+  p.staminaIdle = 0;
+  p.sprinting = false;
+  p.crouching = false;
+  if (p.action.kind === 'catch') p.catchCooldown = HANDLING.catchCooldown;
+  p.action = { kind: 'none' };
+  state.events.push({ t: 'dive', player: p.id });
 }
 
 function collidePlayerWorld(state: GameState, p: Player, prevY: number): void {
@@ -519,7 +554,7 @@ function collidePlayers(state: GameState): void {
       if (closing >= PLAYER.tripSpeedThreshold) {
         for (const [p, s] of [[a, -1], [b, 1]] as const) {
           if (p.life !== 'active') continue;
-          const stability = p.slideT > 0 ? 0.9 : !p.onGround ? 0.3 : p.sprinting ? 0.35 : p.crouching ? 0.9 : 0.7;
+          const stability = p.slideT > 0 || p.diveT > 0 ? 0.9 : !p.onGround ? 0.3 : p.sprinting ? 0.35 : p.crouching ? 0.9 : 0.7;
           if (nextFloat(state.rng) > stability) trip(state, p, 'collision', v3(nx * s * 3, 1, nz * s * 3));
         }
       }
@@ -558,6 +593,7 @@ function checkCenterline(state: GameState): void {
 function updateActions(state: GameState, p: Player, input: PlayerInput): void {
   const DT = state.dt;
   p.catchCooldown = Math.max(0, p.catchCooldown - DT);
+  if (p.diveT > 0) return;
   const pressed = input.primary && !p.prevPrimary;
   const released = !input.primary && p.prevPrimary;
   // E picks up or catches, like left click with empty hands (§4.3).
@@ -695,6 +731,7 @@ function trip(state: GameState, p: Player, cause: 'wall' | 'collision' | 'heavy'
   p.life = 'tripped';
   p.tripT = PLAYER.tripTime + PLAYER.getUpTime;
   p.slideT = 0;
+  p.diveT = 0;
   p.action = { kind: 'none' };
   if (p.held >= 0) dropBall(p, state.balls[p.held]!);
   state.events.push({ t: 'trip', player: p.id, cause, impulse, seed: nextInt(state.rng, 1 << 30) });
@@ -711,6 +748,7 @@ function knockOut(
   p.reviveT = 0;
   p.action = { kind: 'none' };
   p.slideT = 0;
+  p.diveT = 0;
   const special: string[] = [];
   const by = byId >= 0 ? state.players[byId] : undefined;
   if (by && by.team !== p.team) {

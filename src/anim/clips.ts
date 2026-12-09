@@ -1,306 +1,373 @@
 /**
  * computePose: the player's state to a pose. Pure: no three.js, no DOM,
- * no Math.random, no clock. Smooths through st.lean and st.crouch so poses
- * ease over about 0.1 s instead of snapping. The release whip is the one
- * part that snaps: it is deliberately fast (0.08 s).
+ * no Math.random, no clock.
  *
- * Run cycle: thigh swing follows the stride, shin folds under the knee
- * while the leg swings through, the stance leg extends back, and the
- * pelvis rises between foot contacts. Arms pump with the opposite leg.
+ * Legs: foot positions first (src/anim/gait.ts), joint angles solved from
+ * them, so planted feet stay planted whatever the body does above. The hips
+ * turn toward the travel direction while the chest keeps facing the aim.
+ * Body: leans with speed and into acceleration, with a deeper tuck at the
+ * launch of a sprint. Arms counter the legs.
+ * Changing state (land, catch, dive...) never snaps: the pose difference at
+ * the change fades out over BLEND_S.
  */
-import type { AnimInput, AnimState, HandPose, Pose } from './pose';
+import { ankleHeight, clamp01, footPath, lowestPoint, mix, smooth01, solveLeg, stride } from './gait';
+import type { AnimInput, AnimState, Euler3, HandPose, Pose } from './pose';
 import { THROW_ANIM_S, restPose } from './pose';
+import { BODY, PART_NAMES } from './skeleton';
 
-const SMOOTH = 7; // ~0.1 s easing at 60 fps
+const BLEND_S = 0.16;
+const TAU = 2 * Math.PI;
+/** Furthest the hips turn away from the aim; the legs cover the rest by stepping across. */
+const MAX_HIP_TURN = 1.0;
+/** Throwing arm at full wind-up: hand above the head. */
+const COCKED = -2.65;
 
-function mix(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
+/** Frame-rate independent easing toward a target (rate per second). */
+const ease = (a: number, b: number, rate: number, dt: number): number => b + (a - b) * Math.exp(-rate * dt);
+const clamp = (v: number, lim: number): number => Math.max(-lim, Math.min(lim, v));
+const wrap = (a: number): number => a - TAU * Math.round(a / TAU);
 
-// Skeleton numbers (src/anim/skeleton.ts): thigh 0.44 m, shin 0.42 m.
-const THIGH_L = 0.44;
-const SHIN_L = 0.42;
-
-/** How much a knee bent at (thigh, shin) shortens the leg's vertical reach. */
-function legShorten(thigh: number, shin: number): number {
-  return THIGH_L + SHIN_L - (Math.cos(thigh) * THIGH_L + Math.cos(thigh + shin) * SHIN_L);
-}
-
-/** Hanging limb direction after a three.js 'XYZ' Euler (modeled here as rx*rz on a y=0 limb). */
-function limbDir(x: number, z: number): [number, number, number] {
-  const cz = Math.cos(z), sz = Math.sin(z);
-  const px = sz, py = -cz;
-  const cx = Math.cos(x), sx = Math.sin(x);
-  return [px, py * cx, py * sx];
-}
-
-/** Vertical distance from pelvis to foot pivot, with x/z rotations on the thigh. */
-function legReachY(thighX: number, thighZ: number, shinZ: number): number {
-  const t = limbDir(thighX, thighZ);
-  const s = limbDir(thighX, thighZ + shinZ);
-  return t[1] * THIGH_L + s[1] * SHIN_L;
-}
+/** A foot target: model space x forward, z right, ankle height y, and its pitch to the floor. */
+interface Foot { x: number; z: number; y: number; pitch: number }
 
 export function computePose(st: AnimState, p: AnimInput): Pose {
   const out = restPose();
-  st.walkPhase += p.speed * p.dt * 2.4;
-  st.throwT = Math.max(0, st.throwT - p.dt);
-  st.catchT = Math.max(0, st.catchT - p.dt);
+  const dt = p.dt;
+  st.time += dt;
+  st.throwT = Math.max(0, st.throwT - dt);
+  st.catchT = Math.max(0, st.catchT - dt);
 
-  const k = Math.min(1, p.speed / 5.5);
-  const ph = st.walkPhase;
-  const s = Math.sin(ph);
-  const c = Math.cos(ph);
+  const speed = p.sitting ? 0 : p.speed;
+  const run = clamp01(speed / 5);
+  const moving = smooth01(speed / 1.2); // 0 standing .. 1 stepping
+  const gait = stride(speed, p.crouching);
+  st.walkPhase += (speed * dt / gait.length) * TAU;
 
-  // Smooth crouch and body lean targets.
-  let crouchT = 0;
-  if (p.crouching || p.sitting) crouchT = Math.max(crouchT, 0.55);
-  if (p.action === 'catch') crouchT = Math.max(crouchT, 0.28);
-  if (p.action === 'block') crouchT = Math.max(crouchT, 0.3);
-  st.crouch = mix(st.crouch, crouchT, Math.min(1, p.dt * SMOOTH));
+  // ---- Momentum -----------------------------------------------------------
+  const vF = speed * p.forward, vS = speed * p.strafe;
+  st.lagF = ease(st.lagF, vF, 5, dt);
+  st.lagS = ease(st.lagS, vS, 5, dt);
+  const accF = clamp((vF - st.lagF) / 5, 1);
+  const accS = clamp((vS - st.lagS) / 5, 1);
+  const wantSprint = p.sprinting && speed > 0.5 ? 1 : 0;
+  // The launch: crouched and driving at first, rising over about half a second.
+  st.tuck = wantSprint ? ease(st.tuck, 1 - st.sprint, 9, dt) : ease(st.tuck, 0, 9, dt);
+  st.sprint = ease(st.sprint, wantSprint, 3.5, dt);
 
-  let leanT = p.sprinting ? -0.3 : -0.15 * k;
-  if (p.crouching && !p.sliding) leanT = -0.38;
-  if (p.sitting) leanT = -0.1;
-  if (p.sliding) leanT = 0.85;
-  st.lean = mix(st.lean, leanT, Math.min(1, p.dt * SMOOTH));
+  // ---- Which way the hips face ----------------------------------------------
+  const travel = Math.atan2(p.strafe, p.forward);
+  if (Math.abs(travel) > 1.9) st.backward = true;
+  else if (Math.abs(travel) < 1.75) st.backward = false;
+  const legHeading = st.backward ? wrap(travel + Math.PI) : travel;
+  st.hipTurn = ease(st.hipTurn, clamp(legHeading, MAX_HIP_TURN) * moving, 12, dt);
+  const sideways = Math.abs(p.strafe) * moving;
 
-  // Run cycle.
-  const swingAmp = p.sprinting ? 1.15 : 0.9;
-  const stanceAmp = p.sprinting ? 0.55 : 0.45;
-  const pump = p.sprinting ? 1.0 : 0.7;
-  const thighSwing = (w: number) => (w > 0 ? w * swingAmp : -w * stanceAmp) * k;
-  let thighR = thighSwing(s);
-  let thighL = thighSwing(-s);
-  let thighX_R = 0;
-  let thighX_L = 0;
-  const kneeFold = p.sprinting ? 1.2 : 1.4;
-  let shinR = (s > 0 ? -kneeFold * Math.min(1, s) : -0.2 * (-s) * k) - 0.05;
-  let shinL = (s < 0 ? -kneeFold * Math.min(1, -s) : -0.2 * s * k) - 0.05;
-  let armR = -s * pump * k;
-  let armL = s * pump * k;
-  let foreR = mix(0.15, 1.4, Math.min(1, k * 1.2));
-  let foreL = foreR;
-  let torsoYaw = s * 0.12 * k;
-  const pelvisYaw = -s * 0.08 * k;
+  // ---- Body targets ---------------------------------------------------------
+  st.crouch = ease(st.crouch, p.crouching ? 1 : 0, 12, dt);
+  const breath = Math.sin(st.time * 2.1) * (1 - moving);
+  const sway = Math.sin(st.time * 0.9) * (1 - moving);
+  let lean = st.backward ? 0.02 * run : -0.2 * run * (1 - 0.5 * sideways);
+  lean -= 0.34 * st.sprint + 0.42 * st.tuck + 0.16 * accF;
+  lean -= 0.1 * (1 - moving); // ready stance
+  if (p.crouching) lean -= 0.25;
+  let bank = 0.1 * p.strafe * run + 0.16 * accS; // + leans right
+  let pelvisY = mix(0.895, 0.885, run) - 0.1 * st.tuck - 0.27 * st.crouch + 0.006 * breath;
   let pelvisX = 0;
-  let pelvisZ = 0;
-  let torsoTiltX = 0;
-  let bob = Math.abs(s) * (p.sprinting ? 0.06 : 0.045) * k;
-  let pelvisY = (p.sprinting ? 0.9 : 0.95) - st.crouch * 0.33 + bob;
+  const pelvisZ = 0.018 * sway;
 
-  if (p.sprinting && k > 0.05) {
-    foreR = 1.5; foreL = 1.5;
-  }
+  // ---- Feet -----------------------------------------------------------------
+  const cyc = st.walkPhase / TAU;
+  const drive = clamp01(mix(0.12, 0.75, run) + 0.25 * st.sprint) * (st.backward ? 0.45 : 1) * (1 - 0.45 * sideways) * (1 - 0.6 * st.crouch);
+  const heading = st.hipTurn;
+  const width = mix(0.2, mix(0.1, 0.13, sideways), moving) + 0.06 * st.crouch;
+  const foot = (side: 1 | -1): Foot => {
+    const f = footPath(cyc + (side === 1 ? 0 : 0.5), gait.length, gait.duty, drive);
+    const along = f.along * moving;
+    // Standing: a staggered ready stance, left foot forward.
+    const stagger = -side * 0.11 * (1 - moving);
+    return {
+      x: -Math.sin(heading) * side * width + Math.cos(travel) * along + stagger,
+      z: Math.cos(heading) * side * width + Math.sin(travel) * along,
+      y: mix(ankleHeight(0), f.y, moving),
+      pitch: f.pitch * moving,
+    };
+  };
+  let R = foot(1);
+  let L = foot(-1);
+  // Lowest with a foot loaded, highest between contacts.
+  pelvisY -= Math.cos(2 * TAU * (cyc - gait.duty * 0.5)) * mix(0.02, 0.045, run) * moving;
 
-  // Strafing: side-step shuffle, hips under the shoulders.
-  const strafe = Math.max(-1, Math.min(1, p.strafe));
-  const shuffle = Math.min(1, Math.abs(strafe)) * k; // blend factor, run <-> shuffle
-  if (Math.abs(strafe) > 0.05 && k > 0.05) {
-    const side = Math.sign(strafe); // +1 = travel toward the model's right (+z)
-    // Two side-steps per cycle: the feet open (lead leg reaches out) then
-    // close (trail leg comes in), smoothly, never crossing.
-    const w = s * s; // 0 together .. 1 widest
-    const opening = s * c > 0; // width growing: the lead leg swings, the trail leg stands
-    const leadX = -side * 0.35 * w; // x < 0 swings toward +z, the right
-    const trailX = side * 0.12 * w;
-    const lift = 2 * Math.abs(s * c); // 0..1, peaks mid-step
-    const leadShin = opening ? -0.35 * lift : -0.05;
-    const trailShin = opening ? -0.05 : -0.35 * lift;
-    const zSwing = 0.15 * s;
-    // The standing foot stays on the floor: the pelvis height comes from the lower-reaching leg.
-    pelvisY = 0.02 - Math.min(legReachY(leadX, zSwing, leadShin), legReachY(trailX, zSwing, trailShin));
-    // Blend the run cycle toward the shuffle (diagonal movement must not pop).
-    thighR = mix(thighR, zSwing, shuffle);
-    thighL = mix(thighL, zSwing, shuffle);
-    thighX_R = mix(0, side === 1 ? leadX : trailX, shuffle);
-    thighX_L = mix(0, side === 1 ? trailX : leadX, shuffle);
-    shinR = mix(shinR, side === 1 ? leadShin : trailShin, shuffle);
-    shinL = mix(shinL, side === 1 ? trailShin : leadShin, shuffle);
-    pelvisZ = strafe * 0.03;
-    torsoTiltX = strafe * 0.06;
-    bob = Math.abs(s) * 0.03 * k;
-    armR = mix(armR, -s * 0.3 * k, shuffle);
-    armL = mix(armL, s * 0.3 * k, shuffle);
-    foreR = mix(foreR, 1.2, shuffle);
-    foreL = mix(foreL, 1.2, shuffle);
-    torsoYaw = s * 0.08 * k;
-  }
-
-  if (p.sliding) {
-    thighR = 1.2; thighL = 1.2;
-    shinR = -0.9; shinL = -0.9;
-    pelvisY = 0.95 - legShorten(1.2, -0.9);
-    armR = 0.55; armL = -0.35; foreR = 0.25; foreL = 0.5;
-    torsoYaw = 0;
-  }
-
-  if (p.airborne && !p.sliding) {
-    thighR = 0.75; thighL = 0.35; shinR = -1.0; shinL = -0.6;
-    armR = 0.5; armL = 0.4; foreR = 0.4; foreL = 0.4;
-    pelvisY += 0.03;
-  }
-
-  if (p.sitting) {
-    pelvisY = 0.55;
-    thighR = 1.5; thighL = 1.5; shinR = -1.5; shinL = -1.5;
-    armR = 0.45; armL = 0.45; foreR = 1.0; foreL = 1.0;
-    torsoYaw = 0;
-  }
-
-  if (p.crouching && !p.sliding && !p.sitting) {
-    pelvisY = 0.62 - bob * 0.4;
-    thighR = 1.05 + s * 0.35 * k;
-    thighL = 1.05 - s * 0.35 * k;
-    shinR = -1.45; shinL = -1.45;
-  }
-
-  // Dash: lean hard into the dash side, legs pushing off. dashT rises from 0.
-  if (p.dashT >= 0 && p.dashSide !== 0) {
-    const d = Math.max(0, 1 - p.dashT / 0.35);
-    const side = p.dashSide;
-    // Legs push off the same way, pelvis drop matches the bend so feet stay down.
-    thighR = 0.75 * d; thighL = 0.75 * d;
-    shinR = -0.9 * d; shinL = -0.9 * d;
-    pelvisY = 0.95 - legShorten(0.75 * d, -0.9 * d);
-    pelvisZ = side * 0.2 * d;
-    armR = -0.6 * d; armL = -0.6 * d;
-    foreR = 0.6; foreL = 0.6;
-    torsoTiltX += side * 0.55 * d;
-    st.crouch = mix(st.crouch, 0.3 * d, Math.min(1, p.dt * SMOOTH));
-    torsoYaw = 0;
-  }
-
-  // Actions.
+  // ---- Arms -------------------------------------------------------------------
+  // +1 with the right leg forward, so the right arm is back.
+  const legR = Math.cos(TAU * cyc + 0.35);
+  const pump = mix(0.7 * run, 1.05, st.sprint) * (1 - 0.45 * sideways) * (st.backward ? 0.6 : 1);
+  const armMid = mix(0.1, -0.12, run);
+  let armR = armMid - legR * pump;
+  let armL = armMid + legR * pump;
+  const bend = mix(0.55, 1.35, run) + 0.25 * st.sprint;
+  let foreR = bend - legR * 0.3 * run;
+  let foreL = bend + legR * 0.3 * run;
+  // Elbows away from the ribs (right arm out is x < 0).
+  let outR = -(mix(0.24, 0.3, run) - 0.06 * st.sprint);
+  let outL = -outR;
+  let chestYaw = -legR * (0.14 * run + 0.14 * st.sprint); // right shoulder goes back with the right leg forward
+  let hipSwing = legR * (0.1 * run + 0.1 * st.sprint);
+  const hipRoll = Math.sin(TAU * cyc) * 0.05 * run;
+  chestYaw -= st.hipTurn * 0.2; // the chest follows the hips a little
+  let twist = 0; // extra chest roll
   let handR: HandPose = p.holding ? 'grip' : 'relaxed';
   let handL: HandPose = 'relaxed';
-  let armTiltX = 0;
-  let armLTiltX = 0;
-  if (k < 0.05 && p.action === 'none' && st.throwT <= 0) {
-    armTiltX = -0.08; armLTiltX = 0.08; // arms out a touch at rest
+
+  // Running with a ball: tucked against the ribs, the free arm still pumps.
+  if (p.holding && p.action === 'none' && st.throwT <= 0) {
+    armR = 0.45 - legR * 0.2 * run;
+    foreR = 1.25;
+    outR = -0.2;
   }
 
-  if (p.holding && st.throwT <= 0 && p.action !== 'aim' && p.action !== 'block' && p.action !== 'catch') {
-    armR = 0.85; foreR = 0.9;
+  // ---- Body states --------------------------------------------------------------
+  let mode = p.crouching ? 'crouch' : 'move';
+  if (p.sliding) {
+    mode = 'slide';
+    pelvisY = 0.34; pelvisX = -0.1;
+    lean = 0.55; bank = -0.12;
+    L = { x: 0.68, z: -0.16, y: 0.1, pitch: 0.35 };
+    R = { x: 0.3, z: 0.26, y: ankleHeight(-0.5), pitch: -0.5 };
+    armR = -0.9; foreR = 0.25; outR = -0.5;
+    armL = 0.9; foreL = 0.6; outL = 0.45;
+    chestYaw = -0.25; hipSwing = 0;
+  } else if (p.airborne) {
+    mode = 'air';
+    pelvisY = 0.97;
+    R = { x: 0.26, z: 0.15, y: 0.46, pitch: -0.25 };
+    L = { x: -0.3, z: -0.14, y: 0.3, pitch: -0.8 };
+    armR = -0.5; foreR = 0.9; outR = -0.75;
+    armL = 0.9; foreL = 0.8; outL = 0.75;
+    chestYaw = 0.15; hipSwing = 0.15;
   }
 
-  if (p.action === 'catch') {
-    const w = Math.min(1, p.actionT / 0.12);
-    armR = mix(armR, 1.45, w); armL = mix(armL, 1.45, w);
-    foreR = mix(foreR, 0.35, w); foreL = mix(foreL, 0.35, w);
-    handR = 'open'; handL = 'open';
-    armTiltX = -0.15; armLTiltX = 0.15;
-    // Bent legs, pelvis computed from the bend so feet stay down.
-    thighR = mix(0, 0.55, w); thighL = mix(0, 0.55, w);
-    shinR = mix(0, -1.0, w); shinL = mix(0, -1.0, w);
-    pelvisY = 0.95 - legShorten(0.55 * w, -1.0 * w);
-    if (st.catchT > 0) {
-      const t = 1 - st.catchT / 0.3;
-      const dip = Math.sin(t * Math.PI);
-      pelvisY -= 0.06 * dip;
-      armR = mix(armR, 1.0, dip); armL = mix(armL, 1.0, dip);
-      foreR = mix(foreR, 1.2, dip); foreL = mix(foreL, 1.2, dip);
-      st.crouch = mix(st.crouch, 0.45 + 0.2 * dip, Math.min(1, p.dt * SMOOTH));
-      st.lean = mix(st.lean, -0.3, Math.min(1, p.dt * SMOOTH));
-    }
+  // Sidestep dash: a wide push off the far leg, body thrown to the side.
+  if (p.dashT >= 0 && p.dashSide !== 0) {
+    mode = 'dash';
+    const d = smooth01(1 - p.dashT / 0.35);
+    const s = p.dashSide;
+    const lead: Foot = { x: 0.06, z: s * 0.42, y: 0.1 + 0.08 * d, pitch: 0.1 };
+    const push: Foot = { x: -0.06, z: -s * 0.56, y: ankleHeight(-0.6), pitch: -0.6 };
+    const [toR, toL] = s === 1 ? [lead, push] : [push, lead];
+    R = mixFoot(R, toR, d); L = mixFoot(L, toL, d);
+    pelvisY = mix(pelvisY, 0.76, d);
+    bank = mix(bank, s * 0.45, d);
+    lean = mix(lean, -0.3, d);
+    outR = mix(outR, s === 1 ? -0.5 : -1.1, d);
+    outL = mix(outL, s === 1 ? 1.1 : 0.5, d);
+    armR = mix(armR, 0.3, d); armL = mix(armL, 0.3, d);
+    st.hipTurn = ease(st.hipTurn, 0, 20, dt);
   }
 
-  if (p.action === 'block') {
-    const w = Math.min(1, p.actionT / 0.12);
-    armR = mix(armR, 1.3, w); armL = mix(armL, 1.3, w);
-    foreR = mix(foreR, 0.45, w); foreL = mix(foreL, 0.45, w);
-    handR = 'grip'; handL = 'grip';
-    armTiltX = -0.2; armLTiltX = 0.2;
-    thighR = mix(0, 0.55, w); thighL = mix(0, 0.55, w);
-    shinR = mix(0, -1.0, w); shinL = mix(0, -1.0, w);
-    pelvisY = 0.95 - legShorten(0.55 * w, -1.0 * w);
-    st.lean = mix(st.lean, 0.12, Math.min(1, p.dt * SMOOTH));
+  // ---- Actions: the upper body, plus a set of the feet when standing still --------
+  const still = 1 - moving;
+  if (p.action !== 'none') mode += `:${p.action}`;
+  if (p.action === 'catch' || p.action === 'block') {
+    const w = smooth01(p.actionT / 0.12);
+    const isCatch = p.action === 'catch';
+    armR = mix(armR, isCatch ? 1.45 : 1.3, w); armL = mix(armL, isCatch ? 1.45 : 1.3, w);
+    foreR = mix(foreR, isCatch ? 0.35 : 0.45, w); foreL = mix(foreL, isCatch ? 0.35 : 0.45, w);
+    outR = mix(outR, isCatch ? -0.15 : 0.12, w); outL = mix(outL, isCatch ? 0.15 : -0.12, w);
+    handR = handL = isCatch ? 'open' : 'grip';
+    chestYaw *= 1 - w;
+    pelvisY -= 0.1 * w;
+    lean = mix(lean, isCatch ? -0.2 : 0.02, w * 0.8);
+    R = { ...R, z: R.z + 0.08 * w * still }; L = { ...L, z: L.z - 0.08 * w * still };
   }
-
+  if (st.catchT > 0) {
+    // Caught: pull it into the chest and absorb it.
+    const dip = Math.sin((1 - st.catchT / 0.3) * Math.PI);
+    pelvisY -= 0.08 * dip;
+    armR = mix(armR, 1.0, dip); armL = mix(armL, 1.0, dip);
+    foreR = mix(foreR, 1.5, dip); foreL = mix(foreL, 1.5, dip);
+    lean -= 0.15 * dip;
+  }
   if (p.action === 'aim') {
-    const w = Math.min(1, p.actionT / Math.max(0.05, p.windup));
+    const w = smooth01(p.actionT / Math.max(0.05, p.windup));
     const heavy = p.windup > 0.5;
-    // Older swing, older - but tune to the lead's targets (direct from the brief).
-    armR = mix(armR, -2.5, w);
-    armTiltX = mix(armTiltX, -0.35, w);
-    foreR = mix(foreR, 1.25, w);
-    armL = mix(armL, 1.45, w); foreL = mix(foreL, 0.2, w);
+    armR = mix(armR, COCKED, w); foreR = mix(foreR, 1.25, w); outR = mix(outR, -0.35, w);
+    armL = mix(armL, 1.45, w); foreL = mix(foreL, 0.2, w); outL = mix(outL, 0.1, w);
     handL = 'open'; handR = 'grip';
-    torsoYaw = mix(torsoYaw, -0.6, w);
-    st.lean = mix(st.lean, 0.22 + (heavy ? 0.12 : 0), Math.min(1, p.dt * SMOOTH));
+    chestYaw = mix(chestYaw, -0.6, w);
+    lean = mix(lean, 0.2 + (heavy ? 0.12 : 0), w);
     pelvisY -= 0.05 * w;
-    pelvisX = mix(pelvisX, -0.08, w);
-    thighL = mix(thighL, 0.35, w); shinL = mix(shinL, -0.15, w);
-    thighR = mix(thighR, -0.2, w); shinR = mix(shinR, -0.45, w);
+    pelvisX -= 0.08 * w * still;
+    L = { ...L, x: L.x + 0.22 * w * still }; R = { ...R, x: R.x - 0.16 * w * still };
   }
-
   if (st.throwT > 0) {
+    mode = 'throw';
     const t = 1 - st.throwT / THROW_ANIM_S; // 0 at release, 1 at idle
-    const whip = 0.18;
-    const holdEnd = 0.6;
+    const whip = 0.18, holdEnd = 0.6;
+    const front = 1.2 - TAU; // the arm arrives in front by going over the top
+    let step: number;
     if (t < whip) {
-      // Whip: over the top, torso y -0.6 to +0.6 through -PI, lean to -0.45.
       const w = t / whip;
-      torsoYaw = mix(-0.6, 0.6, w);
-      st.lean = mix(st.lean, mix(0.22, -0.45, w), Math.min(1, p.dt * SMOOTH));
-      armR = mix(-2.5, 1.2 - 2 * Math.PI, w); // through -PI, over the top
-      // Forearm stays bent until the upper arm passes -PI, then snaps straight.
-      const pastTop = Math.max(0, Math.min(1, (-Math.PI - armR) / 0.6));
-      foreR = mix(1.6, 0.1, pastTop);
-      handR = 'relaxed';
-    } else if (t < holdEnd) {
-      // Follow-through: arm across the body, weight onto the front leg.
-      const f = Math.min(1, (t - whip) / 0.12);
-      armTiltX = mix(-0.35, 0.5, f);
-      armR = mix(1.2 - 2 * Math.PI, 0.4, f); // continuous from the whip tail
-      foreR = mix(0.1, 0.5, f);
-      torsoYaw = mix(0.6, 0, f);
-      st.lean = mix(st.lean, -0.45, Math.min(1, p.dt * SMOOTH));
-      pelvisX = mix(pelvisX, 0.1, f);
-      thighL = mix(thighL, 0.3, f); shinL = mix(shinL, -0.25, f);
-      // Back-leg kick, short and low, then plant.
-      const kickT = (t - whip) * THROW_ANIM_S; // seconds into follow-through
-      const kick = Math.max(0, 1 - kickT / 0.15);
-      thighR = mix(thighR, -0.45 * kick, f);
-      shinR = mix(shinR, -0.9 * kick, f);
-      handR = 'relaxed';
+      chestYaw = mix(-0.6, 0.7, w);
+      lean = mix(0.2, -0.5, w);
+      armR = mix(COCKED, front, w);
+      foreR = mix(1.6, 0.1, clamp01((-Math.PI - armR) / 0.6)); // the elbow leads, the forearm snaps
+      outR = -0.35;
+      step = w;
     } else {
-      // Settle back to idle by t = 1.
-      const f = (t - holdEnd) / (1 - holdEnd);
-      armTiltX = mix(0.5, 0, f);
-      armR = mix(0.4, 0, f);
-      foreR = mix(0.5, 0.15, f);
-      torsoYaw = mix(0, 0, f);
-      pelvisX = mix(0.1, 0, f);
-      thighL = mix(0.3, 0, f); shinL = mix(-0.25, 0, f);
-      thighR = mix(0, 0, f); shinR = mix(0, 0, f);
-      st.lean = mix(st.lean, 0, Math.min(1, p.dt * SMOOTH));
-      handR = 'relaxed';
+      // Across the body, weight on the front leg, then back into the stride.
+      const f = smooth01((t - whip) / 0.24);
+      const g = smooth01((t - holdEnd) / (1 - holdEnd));
+      armR = mix(mix(front, 0.35 - TAU, f), armR - TAU, g);
+      foreR = mix(mix(0.1, 0.6, f), foreR, g);
+      outR = mix(mix(-0.35, 0.5, f), outR, g);
+      chestYaw = mix(mix(0.7, 0.45, f), chestYaw, g);
+      lean = mix(-0.5, lean, g);
+      step = 1 - g;
     }
+    armL = mix(armL, -0.5, step); foreL = mix(foreL, 1.1, step); outL = mix(outL, 0.4, step);
+    handR = 'relaxed';
+    pelvisX += 0.12 * step * still;
+    pelvisY -= 0.06 * step * still;
+    const heelUp = -0.7 * step * still;
+    L = { ...L, x: L.x + 0.26 * step * still };
+    R = { ...R, x: R.x - 0.16 * step * still, y: R.y + (ankleHeight(heelUp) - ankleHeight(0)) * still, pitch: R.pitch + heelUp };
   }
-
   if (p.action === 'pickup') {
-    const t = Math.min(1, p.actionT / 0.3);
-    const squat = Math.sin(Math.min(1, t) * Math.PI);
-    thighR = 1.15 * squat; thighL = 1.15 * squat;
-    shinR = -1.3 * squat - 0.05; shinL = -1.3 * squat - 0.05;
-    pelvisY = 0.95 - legShorten(1.15 * squat, -1.3 * squat - 0.05);
-    armR = mix(armR, 1.25, squat); armL = mix(armL, 1.25, squat);
-    foreR = mix(foreR, 0.4, squat); foreL = mix(foreL, 0.4, squat);
-    st.lean = mix(st.lean, -0.95 * squat, Math.min(1, p.dt * SMOOTH));
-    handR = 'grip'; handL = 'grip';
+    // A scoop: one hand down, and on the run the legs keep going.
+    const w = Math.sin(clamp01(p.actionT / 0.3) * Math.PI);
+    pelvisY = mix(pelvisY, 0.56, w);
+    lean = mix(lean, -1.0, w);
+    armR = mix(armR, 1.45, w); foreR = mix(foreR, 0.15, w); outR = mix(outR, -0.05, w);
+    armL = mix(armL, -0.7, w); foreL = mix(foreL, 0.6, w); outL = mix(outL, 0.5, w);
+    twist = 0.15 * w;
+    handR = 'grip';
   }
 
-  out.pelvisY = pelvisY;
-  out.pelvisX = pelvisX;
-  out.pelvisZ = pelvisZ;
-  out.rot.pelvis = [0, pelvisYaw, 0];
-  out.rot.torso = [torsoTiltX, torsoYaw, st.lean];
-  out.rot.head = [0, -torsoYaw, p.pitch * 0.7 - st.lean * 0.8];
-  out.rot.thighR = [thighX_R, 0, thighR]; out.rot.thighL = [thighX_L, 0, thighL];
-  out.rot.shinR = [0, 0, shinR]; out.rot.shinL = [0, 0, shinL];
-  out.rot.upperArmR = [armTiltX, 0, armR]; out.rot.upperArmL = [armLTiltX, 0, armL];
+  // ---- Assemble -------------------------------------------------------------------
+  // The whole body leans from the ankles, not only the waist.
+  const hipPitch = lean * (lean < 0 ? 0.4 : 0.3);
+  const pelvisRot: Euler3 = [bank * 0.5 + hipRoll, hipSwing - st.hipTurn, hipPitch];
+  const hipZ = BODY[p.body].thighR.pivot[2], hipY = BODY[p.body].thighR.pivot[1];
+  for (const side of ['R', 'L'] as const) {
+    const f = side === 'R' ? R : L;
+    const leg = solveLeg([pelvisX, pelvisY, pelvisZ], pelvisRot, [0, hipY, side === 'R' ? hipZ : -hipZ], [f.x, f.y, f.z]);
+    out.rot[`thigh${side}`] = leg.thigh;
+    out.rot[`shin${side}`] = [0, 0, leg.shin];
+    out.rot[`foot${side}`] = [0, 0, clamp(f.pitch - hipPitch - leg.thigh[2] - leg.shin, 0.95)];
+  }
+  out.pelvisX = pelvisX; out.pelvisY = pelvisY; out.pelvisZ = pelvisZ;
+  out.rot.pelvis = pelvisRot;
+  // The chest turns back toward the aim from wherever the hips point.
+  const chestTurn = chestYaw - pelvisRot[1];
+  out.rot.torso = [bank * 0.5 - hipRoll + twist, chestTurn, lean - hipPitch];
+  // Eyes stay on the aim; the launch tuck drops the chin.
+  out.rot.head = [-bank * 0.7, -chestYaw, p.pitch * 0.7 - lean * (0.85 - 0.35 * st.tuck)];
+  out.rot.upperArmR = [outR, 0, armR]; out.rot.upperArmL = [outL, 0, armL];
   out.rot.foreArmR = [0, 0, foreR]; out.rot.foreArmL = [0, 0, foreL];
   out.hands = { R: handR, L: handL };
+
+  if (p.sitting) {
+    mode = 'sit';
+    seat(out, p.pitch, breath);
+  }
+  if (p.diveT >= 0) {
+    mode = 'dive';
+    dive(out, p.diveT, p.diveDir);
+  }
+  blend(st, out, mode, dt);
+  // Diving, or blending between states: whatever touches the floor carries the body over it.
+  if (p.diveT >= 0 || (st.offsetT > 0 && !p.sitting)) out.pelvisY += Math.max(0, -lowestPoint(out, p.body));
   return out;
+}
+
+function mixFoot(a: Foot, b: Foot, t: number): Foot {
+  return { x: mix(a.x, b.x, t), z: mix(a.z, b.z, t), y: mix(a.y, b.y, t), pitch: mix(a.pitch, b.pitch, t) };
+}
+
+/** Knocked out, on the bench: knees apart, forearms on the thighs. */
+function seat(out: Pose, pitch: number, breath: number): void {
+  out.pelvisX = out.pelvisZ = 0;
+  out.pelvisY = 0.55;
+  const r = out.rot;
+  r.pelvis = [0, 0, 0];
+  r.torso = [0, 0, -0.22 + 0.015 * breath];
+  r.head = [0, 0, pitch * 0.7 + 0.15];
+  r.thighR = [-0.18, 0, 1.5]; r.thighL = [0.18, 0, 1.5];
+  r.shinR = r.shinL = [0, 0, -1.5];
+  r.footR = r.footL = [0, 0, 0];
+  r.upperArmR = [-0.15, 0, 0.5]; r.upperArmL = [0.15, 0, 0.5];
+  r.foreArmR = r.foreArmL = [0, 0, 1.0];
+  out.hands = { R: 'relaxed', L: 'relaxed' };
+}
+
+/**
+ * The tumble dodge, keyed on progress: push off, stretched flight, hands and
+ * shoulder down, a tucked roll, and up into whatever the legs do next.
+ * Columns: t, pitch of the whole body (- is head first), pelvis height, waist,
+ * head, upper arm, forearm, right thigh, left thigh, right shin, left shin.
+ */
+const DIVE: readonly (readonly number[])[] = [
+  [0.00, -0.45, 0.80, -0.40, 0.50, 0.6, 1.2, 1.1, 0.1, -1.3, -0.7],
+  [0.14, -1.10, 0.78, 0.00, 0.75, 2.5, 0.4, 0.1, -0.35, -0.3, -0.15],
+  [0.30, -1.50, 0.64, 0.10, 0.55, 2.9, 0.15, -0.2, -0.3, -0.35, -0.2],
+  [0.42, -2.05, 0.58, -0.95, -1.10, 1.7, 2.1, 0.9, 0.6, -1.3, -1.1],
+  [0.54, -3.15, 0.40, -0.95, -0.90, 1.2, 1.8, 1.9, 1.7, -2.1, -2.0],
+  [0.68, -4.50, 0.26, -0.90, -0.70, 1.0, 1.6, 2.1, 2.0, -2.2, -2.2],
+  [0.82, -6.00, 0.38, -0.65, -0.10, 0.9, 1.2, 2.0, 1.3, -2.1, -2.0],
+  [1.00, -6.70, 0.72, -0.30, 0.50, 0.5, 1.2, 1.3, 0.1, -1.5, -0.9],
+];
+
+function dive(out: Pose, t: number, dir: number): void {
+  let i = 0;
+  while (i < DIVE.length - 2 && t > DIVE[i + 1]![0]!) i++;
+  const a = DIVE[i]!, b = DIVE[i + 1]!;
+  const u = clamp01((t - a[0]!) / (b[0]! - a[0]!));
+  const prev = DIVE[Math.max(0, i - 1)]!, next = DIVE[Math.min(DIVE.length - 1, i + 2)]!;
+  // Hermite, so the roll turns at a steady rate instead of pulsing at the keys.
+  const key = (c: number): number => {
+    const h = b[0]! - a[0]!;
+    const ma = i === 0 ? (b[c]! - a[c]!) / h : (b[c]! - prev[c]!) / (b[0]! - prev[0]!);
+    const mb = next === b ? (b[c]! - a[c]!) / h : (next[c]! - a[c]!) / (next[0]! - a[0]!);
+    const u2 = u * u, u3 = u2 * u;
+    return (2 * u3 - 3 * u2 + 1) * a[c]! + (u3 - 2 * u2 + u) * h * ma + (3 * u2 - 2 * u3) * b[c]! + (u3 - u2) * h * mb;
+  };
+  const r = out.rot;
+  out.pelvisX = out.pelvisZ = 0;
+  out.pelvisY = key(2);
+  // Coming up, the body already turns back toward the aim.
+  r.pelvis = [0, -wrap(dir) * (1 - 0.5 * smooth01((t - 0.8) / 0.2)), key(1)];
+  r.torso = [0, 0, key(3)];
+  r.head = [0, 0, key(4)];
+  r.upperArmR = [-0.22, 0, key(5)]; r.upperArmL = [0.22, 0, key(5)];
+  r.foreArmR = r.foreArmL = [0, 0, key(6)];
+  r.thighR = [-0.1, 0, key(7)]; r.thighL = [0.1, 0, key(8)];
+  r.shinR = [0, 0, key(9)]; r.shinL = [0, 0, key(10)];
+  r.footR = r.footL = [0, 0, -0.7 * smooth01(t / 0.2) * (1 - smooth01((t - 0.35) / 0.2))];
+  out.hands.L = 'open';
+}
+
+function flat(pose: Pose): number[] {
+  const v = [pose.pelvisX, pose.pelvisY, pose.pelvisZ];
+  for (const n of PART_NAMES) v.push(...pose.rot[n]);
+  return v;
+}
+
+/** On a change of state, keep the difference to the last drawn pose and fade it out. */
+function blend(st: AnimState, out: Pose, mode: string, dt: number): void {
+  const now = flat(out);
+  if (st.mode !== mode) {
+    if (st.last.length > 0) {
+      st.offset = now.map((v, i) => (i < 3 ? st.last[i]! - v : wrap(st.last[i]! - v)));
+      st.offsetT = BLEND_S;
+    }
+    st.mode = mode;
+  }
+  if (st.offsetT > 0) {
+    const w = smooth01(st.offsetT / BLEND_S);
+    for (let i = 0; i < now.length; i++) now[i]! += st.offset[i]! * w;
+    out.pelvisX = now[0]!; out.pelvisY = now[1]!; out.pelvisZ = now[2]!;
+    PART_NAMES.forEach((n, k) => { out.rot[n] = [now[3 + 3 * k]!, now[4 + 3 * k]!, now[5 + 3 * k]!]; });
+    st.offsetT = Math.max(0, st.offsetT - dt);
+  }
+  st.last = now;
 }

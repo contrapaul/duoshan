@@ -113,6 +113,7 @@ All units are metres, seconds, and kilograms. Values marked ◆ are tuning start
 | Sprint | Shift (hold) | Uses stamina |
 | Jump | Space | Short hop (when A/D are not held) |
 | Sidestep dash | A or D + Space | Short sideways burst (§4.2). Replaces jumping while strafing. |
+| Tumble dodge | F + any direction | Dive and roll (§4.2) |
 | Crouch / duck | C (hold) | **Not Ctrl.** Ctrl+W closes the browser tab and can't be intercepted outside fullscreen Keyboard Lock. |
 | Slide | Crouch while sprinting | |
 | Pick up / Catch / Throw | Left mouse | Context-sensitive (§4.3) |
@@ -131,14 +132,14 @@ All keys are rebindable. The game uses Pointer Lock for mouse look and offers op
 
 | State | Behaviour ◆ |
 |---|---|
-| Run | 4.5 m/s |
-| Sprint | 7.0 m/s. Stamina lasts 3.0 s from full. Regeneration starts after 1.0 s and refills fully in 4.0 s. |
+| Run | 5.0 m/s |
+| Sprint | 7.0 m/s, built up from run speed over about 0.25 s. Stamina lasts 3.0 s from full. Regeneration starts after 1.0 s and refills fully in 4.0 s. |
 | Crouch walk | 2.2 m/s. Hitbox height drops to about 60%. |
 | Jump | About 0.6 m apex. No double jump. Air control 30%. |
 | Slide | Needs ≥ 80% sprint speed. Starts at 8.0 m/s, decays over 0.8 s. Hitbox is low. Cooldown 1.0 s. Costs 0.5 s of stamina. |
 | **Sidestep dash** | Space while holding A or D, on the ground. Moves **~2.5 m sideways over 0.2 s** (relative to the view), then returns to normal speed. Cooldown 0.8 s. Costs 0.4 s of stamina. Diagonals (W+D+Space) dash straight sideways **[DECISION]**. With too little stamina, Space does a normal jump. You can throw, catch, and block during a dash. Not available while sliding, crouching, or airborne. |
 | Tripped | Ragdoll for 1.2–2.0 s (depends on the cause), then a get-up animation of 0.6 s. The player cannot act during either. |
-| **Dive** (planned, owner 2026-11-30) | A committed dive to dodge, ending in a tumble (roll) that brings the player back to their feet, in the spirit of the dodge roll in third-person action games. It is a sim state, so it runs in the shared deterministic sim and on the referee. Key, hitbox, ball handling, stamina, cooldown and how exposed the tumble leaves you are open: §17.5 Q-M2. |
+| **Tumble dodge** (owner 2026-11-30, built 2026-12-10) | F, in the held direction (forward if none). Dive, then roll back to your feet: **about 4.5 m over 0.75 s**, no steering. You can still be hit, but the hitbox drops to 0.9 m. A held ball stays held; a wind-up is cancelled; no throwing, catching, blocking or picking up until you are up. Costs 0.8 s of stamina, cooldown 1.0 s. Not from block stance, a slide, a sidestep dash or the air. Crossing the centerline still knocks you out. Starting rules by the lead, awaiting playtest (§17.5 Q-M2). |
 
 **Trip triggers:**
 - Sprinting into a wall head-on (angle within about 30° of the wall normal, speed ≥ 6 m/s).
@@ -1396,7 +1397,7 @@ Priority **A** = needed before or during Phase 0. **B** = needed before the phas
 | ID | Pri | Question | Proposed default |
 |---|---|---|---|
 | Q-M1 | ✅ | Map builder: **a slim DuoShan editor that reuses dart's modules** (owner, 2026-11-30), not the full dart editor ported and trimmed. | Answered |
-| Q-M2 | A | Dive: which key? Can you be hit mid-dive, and does the hitbox shrink? Can you hold or throw a ball while diving? Stamina cost and cooldown? Does the tumble leave you open, like a short trip? | None proposed yet |
+| Q-M2 | A | Dive: which key? Can you be hit mid-dive, and does the hitbox shrink? Can you hold or throw a ball while diving? Stamina cost and cooldown? Does the tumble leave you open, like a short trip? | Built 2026-12-10 with the rules in §4.2 (numbers in `PLAYER.dive*`); owner to confirm after a playtest |
 | Q-M3 | A | Skin format: flat painted faces on each body part (pixel texture, simple), or coloured voxels (richer, heavier)? The model upgrade depends on this. | None proposed yet |
 | Q-M4 | B | Sign images: can students upload their own, or only pick from a set the owner approves? | Owner-approved set, until moderation exists |
 | Q-M5 | B | What unlocks a skin: Dodgecoins, matches played, achievements? | None proposed yet |
@@ -1411,13 +1412,14 @@ Priority **A** = needed before or during Phase 0. **B** = needed before the phas
 | Parameter | Value |
 |---|---|
 | **Player** | |
-| Run speed | 4.5 m/s |
+| Run speed | 5.0 m/s |
 | Sprint speed | 7.0 m/s |
 | Sprint stamina | 3.0 s; regen delay 1.0 s; full regen 4.0 s |
 | Crouch speed | 2.2 m/s |
 | Jump apex | 0.6 m |
 | Slide | 8.0 m/s start, 0.8 s, cooldown 1.0 s |
 | Sidestep dash | ~2.5 m over 0.2 s, cooldown 0.8 s, 0.4 s stamina |
+| Tumble dodge | ~4.5 m over 0.75 s, hitbox 0.9 m, cooldown 1.0 s, 0.8 s stamina |
 | Trip duration | 1.2–2.0 s + 0.6 s get-up |
 | Collision trip threshold | 6 m/s relative speed |
 | Wall trip threshold | a real sprint (not dash, slide or shove) at ≥ 6 m/s, within 30° of the wall normal |

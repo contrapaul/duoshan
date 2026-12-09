@@ -21,10 +21,12 @@ export interface PlayerInput {
   secondary: boolean;
   /** E: pick up / catch with empty hands; hold with a ball to raise it as a shield. */
   use: boolean;
+  /** Tumble dodge in the held direction (forward if none). The sim detects the press. */
+  dodge: boolean;
 }
 
 export const NO_INPUT: PlayerInput = {
-  moveX: 0, moveZ: 0, yaw: 0, pitch: 0, sprint: false, crouch: false, jump: false, primary: false, secondary: false, use: false,
+  moveX: 0, moveZ: 0, yaw: 0, pitch: 0, sprint: false, crouch: false, jump: false, primary: false, secondary: false, use: false, dodge: false,
 };
 
 export type Life = 'active' | 'tripped' | 'out';
@@ -50,6 +52,9 @@ export interface Player {
   sprinting: boolean;
   slideT: number; // > 0 while sliding
   slideCooldown: number;
+  /** > 0 while diving or rolling (seconds left). forceVel holds the direction at full speed. */
+  diveT: number;
+  diveCooldown: number;
   stamina: number;
   staminaIdle: number; // seconds since stamina was last used
   life: Life;
@@ -71,6 +76,7 @@ export interface Player {
   /** E was pressed while already holding a ball: holding E keeps the shield up. */
   useShield: boolean;
   prevJump: boolean;
+  prevDodge: boolean;
   /** Dodgecoins earned this session (target hits). */
   coins: number;
   /** In-match score (§6.1). */
@@ -112,6 +118,7 @@ export type SimEvent =
   | { t: 'catch'; player: number; ball: number; thrower: number }
   | { t: 'block'; player: number; ball: number; broke: boolean }
   | { t: 'dash'; player: number }
+  | { t: 'dive'; player: number }
   | { t: 'slowmo'; cause: 'big_oof' | 'target'; seconds: number }
   | { t: 'target_spawn' }
   | { t: 'target_hit'; player: number; coins: number }

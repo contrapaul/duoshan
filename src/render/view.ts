@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { spectatorSeats, type Seat } from '../sim/arena';
 import { eyePos } from '../sim/game';
 import { lerp, rightDir, v3, viewDir } from '../sim/math';
-import { BALLS, RULES } from '../sim/tuning';
+import { BALLS, PLAYER, RULES } from '../sim/tuning';
 import type { Ball, GameState, Player, SimEvent } from '../sim/types';
 import { applyPose, createCharacter, createFpArms, poseFpArms, setOutline, type Character, type FpArms } from './character';
 import { computePose } from '../anim/clips';
@@ -23,7 +23,7 @@ const TRAIL_LEN = 10;
 const SEATED_EYE = 0.95;
 const IDLE_ANIM: AnimInput = {
   body: 'masc', dt: 0, speed: 0, forward: 1, strafe: 0, pitch: 0, crouching: false, sliding: false, sprinting: false,
-  airborne: false, dashT: -1, dashSide: 0, holding: false, action: 'none', actionT: 0, windup: 0.25, sitting: false,
+  airborne: false, dashT: -1, dashSide: 0, diveT: -1, diveDir: 0, holding: false, action: 'none', actionT: 0, windup: 0.25, sitting: false,
 };
 
 const OPPONENT = 0xff2d2d;
@@ -58,6 +58,10 @@ export class GameView {
   /** First-person camera follows the head (§4.6): sprint lean 0..1, trip head-lock blend 0..1. */
   private baseFov = 80;
   private feel = newFeelState();
+  /** Dives being drawn: a clock that runs between sim updates, and the world heading it started with. */
+  private dives = new Map<number, { t: number; heading: number }>();
+  /** Smoothed eye height, so crouch, slide and dive lower the camera instead of cutting to it. */
+  private eyeH = PLAYER.eyeStand;
   private feelOff: CamOffset = { y: 0, side: 0, roll: 0, pitch: 0, fov: 0 };
   private headLock = 0;
   private lastHead = new THREE.Vector3();
@@ -252,15 +256,26 @@ export class GameView {
     const strafe = speed > 0.1 ? (p.vel.x * Math.sin(yaw) + p.vel.z * Math.cos(yaw)) / speed : 0;
     const dashAt = this.dashAt.get(p.id);
     const dashT = dashAt !== undefined && state.time - dashAt < 0.35 ? state.time - dashAt : -1;
+    const dive = this.diveClock(p, dt);
     this.animate(c, {
       body: c.body, dt, speed, forward: fwd, strafe, pitch, sprinting: p.sprinting,
       crouching: p.crouching, sliding: p.slideT > 0, airborne: !p.onGround,
       dashT, dashSide: dashT >= 0 ? (strafe > 0 ? 1 : -1) : 0,
+      diveT: dive ? dive.t / PLAYER.diveTime : -1, diveDir: dive ? yaw - dive.heading : 0,
       holding: held, action: a.kind, actionT: 't' in a ? a.t : 0,
       windup: held ? BALLS[state.balls[p.held]!.type].windup : 0.25, sitting: false,
     });
     // Blink during spawn protection.
     if (p.protectT > 0) c.root.visible = Math.floor(p.protectT * 10) % 2 === 0;
+  }
+
+  private diveClock(p: Player, dt: number): { t: number; heading: number } | undefined {
+    if (p.diveT <= 0) { this.dives.delete(p.id); return undefined; }
+    const simT = PLAYER.diveTime - p.diveT;
+    let d = this.dives.get(p.id);
+    if (!d) { d = { t: simT, heading: Math.atan2(-p.vel.z, p.vel.x) }; this.dives.set(p.id, d); }
+    else d.t = Math.abs(d.t + dt - simT) > 0.1 ? simT : Math.min(PLAYER.diveTime, d.t + dt);
+    return d;
   }
 
   /** Direction a seated spectator faces (the court). */
@@ -320,7 +335,7 @@ export class GameView {
     const c = this.chars[me.id]!;
     const speed = Math.hypot(me.vel.x, me.vel.z);
     this.fpPhase += speed * dt * 2.4;
-    const fp = a.kind === 'catch' ? 'catch' : a.kind === 'block' ? 'block' : a.kind === 'aim' ? 'aim'
+    const fp = a.kind === 'catch' || (me.diveT > 0 && !ball) ? 'catch' : a.kind === 'block' ? 'block' : a.kind === 'aim' ? 'aim'
       : c.throwAnim > 0 ? 'throw' : ball ? 'carry' : 'idle';
     poseFpArms(this.fpArms, {
       pose: fp,
@@ -334,9 +349,9 @@ export class GameView {
   }
 
   private placeCamera(state: GameState, me: Player, prev: { x: number; y: number; z: number }, alpha: number, look: { yaw: number; pitch: number }, dt: number, selfPred?: { x: number; y: number; z: number }): void {
-    // FOV kick from last frame's camera feel; none while out or in third person.
+    // FOV kick from last frame's camera feel; none while out.
     if (me.life === 'out') this.feelOff = { y: 0, side: 0, roll: 0, pitch: 0, fov: 0 };
-    const fov = this.baseFov + (this.thirdPerson ? 0 : this.feelOff.fov);
+    const fov = this.baseFov + this.feelOff.fov;
     if (Math.abs(this.camera.fov - fov) > 0.01) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
     if (me.life === 'out' && this.ragdolls.has(me.id)) {
       // Kill camera: third person, locked on your own flying ragdoll, whatever view you were in.
@@ -357,6 +372,10 @@ export class GameView {
     const pos = seat ? { x: seat.x, y: seat.y, z: seat.z }
       : (selfPred ?? { x: lerp(prev.x, me.pos.x, alpha), y: lerp(prev.y, me.pos.y, alpha), z: lerp(prev.z, me.pos.z, alpha) });
     let eye = seat ? v3(seat.x, seat.y + SEATED_EYE, seat.z) : eyePos({ ...me, pos });
+    if (!seat) {
+      this.eyeH += (eye.y - pos.y - this.eyeH) * (1 - Math.exp(-14 * dt));
+      eye.y = pos.y + this.eyeH;
+    }
     const f = viewDir(look.yaw, look.pitch);
     const r = rightDir(look.yaw);
     let roll = 0;
@@ -370,7 +389,7 @@ export class GameView {
       this.feelOff = cameraFeel(this.feel, {
         dt, speed: active ? Math.hypot(me.vel.x, me.vel.z) : 0, forward: active ? fwd : 0, strafe: active ? side : 0,
         vy: me.vel.y, onGround: me.onGround || !active, sprinting: active && me.sprinting, crouching: me.crouching,
-        sliding: me.slideT > 0, dashT, dashSide: dashT >= 0 ? (side > 0 ? 1 : -1) : 0,
+        sliding: me.slideT > 0 || me.diveT > 0, dashT, dashSide: dashT >= 0 ? (side > 0 ? 1 : -1) : 0,
       });
       const o = this.feelOff;
       eye = v3(eye.x + r.x * o.side, eye.y + o.y, eye.z + r.z * o.side);

@@ -53,7 +53,7 @@ const DT = 1 / 60;
 export function botInput(state: GameState, p: Player, brain: BotBrain): PlayerInput {
   const skill = SKILL[brain.difficulty];
   const idle: PlayerInput = {
-    moveX: 0, moveZ: 0, yaw: brain.yaw, pitch: brain.pitch, sprint: false, crouch: false, jump: false, primary: false, secondary: false, use: false,
+    moveX: 0, moveZ: 0, yaw: brain.yaw, pitch: brain.pitch, sprint: false, crouch: false, jump: false, primary: false, secondary: false, use: false, dodge: false,
   };
   if (p.life !== 'active' || state.phase !== 'play') {
     brain.primary = false;
@@ -180,7 +180,7 @@ function finish(
     yaw: brain.yaw,
     pitch: brain.pitch,
     sprint: sprint && dot(wish, f) > 0.3,
-    crouch, jump, primary, secondary, use: false,
+    crouch, jump, primary, secondary, use: false, dodge: false,
   };
 }
 

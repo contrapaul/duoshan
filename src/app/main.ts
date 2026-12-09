@@ -260,6 +260,7 @@ function overlaySelf(state: GameState, latest: GameState, predictor: LocalPredic
     me.sprinting = p.sprinting;
     me.crouching = p.crouching;
     me.slideT = p.slideT;
+    me.diveT = p.diveT;
     me.action = structuredClone(p.action);
     me.held = p.held;
     // Released, but the referee's throw has not arrived: hold the final aim, ball in hand.

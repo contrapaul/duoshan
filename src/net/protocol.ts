@@ -54,7 +54,7 @@ export function encodeInput(seq: number, input: PlayerInput): ArrayBuffer {
   v.setInt16(9, Math.round(Math.max(-1.6, Math.min(1.6, input.pitch)) * 1000), true);
   v.setUint8(11,
     (input.sprint ? 1 : 0) | (input.crouch ? 2 : 0) | (input.jump ? 4 : 0) |
-    (input.primary ? 8 : 0) | (input.secondary ? 16 : 0) | (input.use ? 32 : 0));
+    (input.primary ? 8 : 0) | (input.secondary ? 16 : 0) | (input.use ? 32 : 0) | (input.dodge ? 64 : 0));
   return buf;
 }
 
@@ -63,9 +63,9 @@ export function encodeInput(seq: number, input: PlayerInput): ArrayBuffer {
  * that starts and ends between two ticks (packets arrive in bursts) would
  * otherwise never be seen, so the tick sees it as held for that one tick.
  */
-export interface Latched { primary: boolean; secondary: boolean; use: boolean; jump: boolean }
+export interface Latched { primary: boolean; secondary: boolean; use: boolean; jump: boolean; dodge: boolean }
 
-export const NO_LATCH: Latched = { primary: false, secondary: false, use: false, jump: false };
+export const NO_LATCH: Latched = { primary: false, secondary: false, use: false, jump: false, dodge: false };
 
 export function latch(l: Latched, input: PlayerInput): Latched {
   return {
@@ -73,6 +73,7 @@ export function latch(l: Latched, input: PlayerInput): Latched {
     secondary: l.secondary || input.secondary,
     use: l.use || input.use,
     jump: l.jump || input.jump,
+    dodge: l.dodge || input.dodge,
   };
 }
 
@@ -84,6 +85,7 @@ export function withLatched(input: PlayerInput, l: Latched): PlayerInput {
     secondary: input.secondary || l.secondary,
     use: input.use || l.use,
     jump: input.jump || l.jump,
+    dodge: input.dodge || l.dodge,
   };
 }
 
@@ -108,6 +110,7 @@ export function decodeInput(buf: ArrayBuffer | Uint8Array): { seq: number; input
       primary: !!(v.getUint8(11) & 8),
       secondary: !!(v.getUint8(11) & 16),
       use: !!(v.getUint8(11) & 32),
+      dodge: !!(v.getUint8(11) & 64),
     },
   };
 }

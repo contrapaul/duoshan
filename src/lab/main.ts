@@ -14,7 +14,7 @@ import type { BallHit } from '../render/impact';
 import type { RagdollWorld } from '../render/ragdoll';
 import type { ArenaDef } from '../sim/arena';
 import type { BallType } from '../sim/tuning';
-import { BALLS } from '../sim/tuning';
+import { BALLS, PLAYER } from '../sim/tuning';
 import { THROW_ANIM_S } from '../anim/pose';
 
 const CELL = 320;
@@ -61,7 +61,7 @@ export interface ShotSpec {
 
 const IDLE: AnimInput = {
   body: 'masc', dt: DT, speed: 0, forward: 1, strafe: 0, pitch: 0, crouching: false, sliding: false,
-  sprinting: false, airborne: false, dashT: -1, dashSide: 0, holding: false, action: 'none', actionT: 0,
+  sprinting: false, airborne: false, dashT: -1, dashSide: 0, diveT: -1, diveDir: 0, holding: false, action: 'none', actionT: 0,
   windup: 0.5, sitting: false,
 };
 
@@ -172,6 +172,8 @@ function clipSheet(spec: ClipSpec): string {
     }
     computeAndApply(c, st, input);
     if (spec.input?.actionT !== undefined) input.actionT += DT;
+    if (spec.input?.dashT !== undefined) input.dashT = input.dashT + DT < 0.35 ? input.dashT + DT : -1;
+    if (spec.input?.diveT !== undefined) input.diveT = input.diveT >= 0 && input.diveT < 1 ? input.diveT + DT / PLAYER.diveTime : -1;
     t += DT;
   };
   for (let w = 0; w < (spec.warmup ?? 0) / DT; w++) step();

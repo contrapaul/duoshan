@@ -16,6 +16,8 @@ export const PLAYER = {
   runSpeed: 5.0,
   sprintSpeed: 7.0,
   crouchSpeed: 2.2,
+  /** How fast a sprint builds from run speed to sprint speed (m/s²): about 0.25 s. Steering is not slowed. */
+  sprintAccel: 8,
   /** Speeding up toward the wanted velocity (m/s²). */
   groundAccel: 60,
   /** Stopping, when no direction is held (m/s²). */
@@ -41,6 +43,20 @@ export const PLAYER = {
   dashSpeed: 16.7,
   dashCooldown: 0.8,
   dashStaminaCost: 0.4,
+  /**
+   * Tumble dodge (dive, then roll to your feet), in the held direction. About
+   * 4.5 m. You can still be hit, but you are low; your hands are busy throughout.
+   */
+  diveTime: 0.75,
+  diveSpeed: 7.0,
+  /** Speed coming out of the roll. */
+  diveExitSpeed: 4.0,
+  /** Share of the dive at full speed (the flight) before it slows through the roll. */
+  diveFlight: 0.42,
+  /** Hitbox height while diving. */
+  diveHeight: 0.9,
+  diveCooldown: 1.0,
+  diveStaminaCost: 0.8,
   /** Block stance caps movement at walking speed. */
   walkSpeed: 2.5,
 };

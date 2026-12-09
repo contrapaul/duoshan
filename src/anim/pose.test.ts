@@ -17,7 +17,7 @@ function headTop(body: 'fem' | 'masc'): number {
 
 const IDLE: AnimInput = {
   body: 'masc', dt: 1 / 60, speed: 0, forward: 1, strafe: 0, pitch: 0, crouching: false, sliding: false,
-  sprinting: false, airborne: false, dashT: -1, dashSide: 0, holding: false, action: 'none', actionT: 0,
+  sprinting: false, airborne: false, dashT: -1, dashSide: 0, diveT: -1, diveDir: 0, holding: false, action: 'none', actionT: 0,
   windup: 0.5, sitting: false,
 };
 

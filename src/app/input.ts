@@ -64,6 +64,7 @@ export class LocalInput {
       primary: this.buttons.has(0) || k(b.throw),
       secondary: this.buttons.has(2) || k(b.block),
       use: k(b.pickup),
+      dodge: k(b.dodge),
     };
   }
 }

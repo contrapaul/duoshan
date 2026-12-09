@@ -38,6 +38,7 @@ export interface PlayerSnap {
   stamina: number; // 0..PLAYER.staminaMax
   actionT: number; // seconds
   tripT: number; // seconds
+  diveT: number; // seconds
   reviveT: number; // seconds
   outOrder: number;
   coins: number; kos: number; catches: number; blocks: number; score: number;
@@ -89,7 +90,7 @@ export function encodeSnapshot(s: GameState, acks: readonly { id: number; seq: n
     v.setInt16(o, cm(p.pos.z), true); o += 2;
     v.setUint16(o, ang16(p.yaw), true); o += 2;
     v.setInt8(o++, Math.round(p.pitch * 80));
-    v.setUint8(o++, LIVES.indexOf(p.life) | (p.crouching ? 4 : 0) | (p.sprinting ? 8 : 0) | (p.slideT > 0 ? 16 : 0) | (p.onGround ? 32 : 0));
+    v.setUint8(o++, LIVES.indexOf(p.life) | (p.crouching ? 4 : 0) | (p.sprinting ? 8 : 0) | (p.slideT > 0 ? 16 : 0) | (p.onGround ? 32 : 0) | (p.diveT > 0 ? 64 : 0));
     v.setInt8(o++, p.held);
     v.setUint8(o++, ACTIONS.indexOf(p.action.kind));
     v.setInt16(o, cm(p.vel.x), true); o += 2;
@@ -97,7 +98,8 @@ export function encodeSnapshot(s: GameState, acks: readonly { id: number; seq: n
     v.setInt16(o, cm(p.vel.z), true); o += 2;
     v.setUint8(o++, u8((p.stamina / PLAYER.staminaMax) * 255));
     v.setUint16(o, u16(('t' in p.action ? p.action.t : 0) * 1000), true); o += 2;
-    v.setUint16(o, u16(p.tripT * 1000), true); o += 2;
+    // One slot for both: you are never tripped and diving at once (flag 64 says which).
+    v.setUint16(o, u16((p.diveT > 0 ? p.diveT : p.tripT) * 1000), true); o += 2;
     v.setUint16(o, u16(p.reviveT * 100), true); o += 2;
     v.setUint8(o++, u8(p.outOrder));
     v.setUint16(o, u16(p.coins), true); o += 2;
@@ -160,7 +162,8 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot {
     const vz = v.getInt16(o, true) / 100; o += 2;
     const stamina = v.getUint8(o++) * (PLAYER.staminaMax / 255);
     const actionT = v.getUint16(o, true) / 1000; o += 2;
-    const tripT = v.getUint16(o, true) / 1000; o += 2;
+    const bodyT = v.getUint16(o, true) / 1000; o += 2;
+    const diving = !!(f & 64);
     const reviveT = v.getUint16(o, true) / 100; o += 2;
     const outOrder = v.getUint8(o++);
     const coins = v.getUint16(o, true); o += 2;
@@ -168,7 +171,7 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot {
     const catches = v.getUint8(o++);
     const blocks = v.getUint8(o++);
     const scoreP = v.getUint8(o++);
-    players.push({ id, x, y, z, yaw, pitch, life: LIVES[f & 3]!, crouching: !!(f & 4), sprinting: !!(f & 8), sliding: !!(f & 16), held, action, vx, vy, vz, stamina, actionT, tripT, reviveT, outOrder, coins, kos, catches, blocks, score: scoreP, onGround: !!(f & 32) });
+    players.push({ id, x, y, z, yaw, pitch, life: LIVES[f & 3]!, crouching: !!(f & 4), sprinting: !!(f & 8), sliding: !!(f & 16), held, action, vx, vy, vz, stamina, actionT, tripT: diving ? 0 : bodyT, diveT: diving ? Math.max(0.001, bodyT) : 0, reviveT, outOrder, coins, kos, catches, blocks, score: scoreP, onGround: !!(f & 32) });
   }
   const balls: BallSnap[] = [];
   for (let i = 0; i < nb; i++) {
@@ -232,6 +235,7 @@ export function applySnapshot(s: GameState, d: Snapshot): void {
     p.life = ps.life;
     p.stamina = ps.stamina;
     p.tripT = ps.tripT;
+    p.diveT = ps.diveT;
     p.reviveT = ps.reviveT;
     p.outOrder = ps.outOrder;
     p.held = ps.held;

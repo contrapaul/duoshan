@@ -4,7 +4,7 @@
  */
 export const ACTIONS = [
   'moveForward', 'moveBack', 'moveLeft', 'moveRight',
-  'sprint', 'crouch', 'jump',
+  'sprint', 'crouch', 'jump', 'dodge',
   'pickup',   // pick up / catch / shield (E)
   'throw',    // second throw button (Q)
   'block',    // block stance key (right mouse still works)
@@ -23,6 +23,7 @@ export const ACTION_LABELS: Record<Action, string> = {
   sprint: 'Sprint',
   crouch: 'Crouch',
   jump: 'Jump',
+  dodge: 'Tumble dodge',
   pickup: 'Pick up or shield',
   throw: 'Throw',
   block: 'Block',
@@ -34,7 +35,7 @@ export const ACTION_LABELS: Record<Action, string> = {
 // so this is a spare key (R) rather than a second way to trigger one press.
 export const DEFAULT_BINDINGS: Bindings = {
   moveForward: 'KeyW', moveBack: 'KeyS', moveLeft: 'KeyA', moveRight: 'KeyD',
-  sprint: 'ShiftLeft', crouch: 'KeyC', jump: 'Space',
+  sprint: 'ShiftLeft', crouch: 'KeyC', jump: 'Space', dodge: 'KeyF',
   pickup: 'KeyE', throw: 'KeyQ', block: 'KeyR', scoreboard: 'Tab', toggleView: 'KeyV',
 };
 

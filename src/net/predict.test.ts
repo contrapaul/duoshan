@@ -3,6 +3,7 @@ import { createGame, step } from '../sim/game';
 import { DT } from '../sim/tuning';
 import { NO_INPUT, type PlayerInput } from '../sim/types';
 import { LocalPredictor } from './predict';
+import { applySnapshot, decodeSnapshot, encodeSnapshot } from './snapshot';
 
 function playing() {
   const s = createGame({ seed: 3, teamSize: 2, humans: [0] });
@@ -42,6 +43,31 @@ describe('LocalPredictor', () => {
     const after = pr.display!;
     // Replaying 25..39 from the referee's state lands where we already were.
     expect(Math.hypot(after.x - ahead.x, after.z - ahead.z)).toBeLessThan(0.01);
+  });
+
+  it('predicts a tumble dodge through the wire format without a correction', () => {
+    const server = playing();
+    const client = playing();
+    const pr = new LocalPredictor();
+    pr.reconcile(client, client.players[0]!, -1);
+    const inputs: PlayerInput[] = [];
+    for (let i = 0; i < 90; i++) inputs.push({ ...NO_INPUT, moveX: 1, moveZ: i > 30 ? -1 : 0, yaw: 0, dodge: i >= 10 && i < 14 });
+    const LAG = 18;
+    let worst = 0, dived = false;
+    inputs.forEach((inp, i) => {
+      pr.advance(client, i, inp, DT);
+      dived ||= pr.player!.diveT > 0;
+      if (i < LAG) return;
+      const all = server.players.map(() => NO_INPUT);
+      all[0] = inputs[i - LAG]!;
+      step(server, all);
+      if (i % 2) return;
+      applySnapshot(client, decodeSnapshot(encodeSnapshot(server)));
+      pr.reconcile(client, client.players[0]!, i - LAG);
+      worst = Math.max(worst, pr.lastCorrection);
+    });
+    expect(dived).toBe(true);
+    expect(worst).toBeLessThan(0.03);
   });
 
   it('fades a correction out instead of jumping', () => {

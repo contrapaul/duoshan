@@ -46,7 +46,7 @@ describe('guest names', () => {
 describe('binary input codec', () => {
   const input = (over: Partial<PlayerInput>): PlayerInput => ({
     moveX: 0, moveZ: 0, yaw: 0, pitch: 0,
-    sprint: false, crouch: false, jump: false, primary: false, secondary: false, use: false,
+    sprint: false, crouch: false, jump: false, primary: false, secondary: false, use: false, dodge: false,
     ...over,
   });
 

@@ -10,7 +10,7 @@
  * never shows as a jump. The referee stays authoritative.
  */
 import { stepOwnPlayer } from '../sim/game';
-import { DT } from '../sim/tuning';
+import { DT, PLAYER } from '../sim/tuning';
 import type { GameState, Player, PlayerInput } from '../sim/types';
 import type { Vec3 } from '../sim/math';
 
@@ -31,7 +31,7 @@ interface Sent {
 }
 
 /** Fields the referee sends for every player each snapshot. */
-type Wire = Pick<Player, 'pos' | 'vel' | 'onGround' | 'crouching' | 'sprinting' | 'life' | 'stamina' | 'tripT' | 'action' | 'held' | 'slideT'>;
+type Wire = Pick<Player, 'pos' | 'vel' | 'onGround' | 'crouching' | 'sprinting' | 'life' | 'stamina' | 'tripT' | 'action' | 'held' | 'slideT' | 'diveT'>;
 
 function clone(p: Player): Player {
   return structuredClone(p);
@@ -98,6 +98,13 @@ export class LocalPredictor {
     if (server.held < 0) this.thrownFrom = undefined;
     if (server.slideT <= 0) base.slideT = 0;
     else if (base.slideT <= 0) base.slideT = server.slideT;
+    if (server.diveT <= 0) base.diveT = 0;
+    else if (base.diveT <= 0) {
+      // A dive we did not predict: take its direction from the referee's velocity.
+      base.diveT = server.diveT;
+      const v = Math.hypot(server.vel.x, server.vel.z) || 1;
+      base.forceVel = { x: (server.vel.x / v) * PLAYER.diveSpeed, y: 0, z: (server.vel.z / v) * PLAYER.diveSpeed };
+    }
     // Replay everything sent after the ack.
     if (i >= 0) this.sent.splice(0, i + 1);
     else this.sent = this.sent.filter((s) => s.seq > ack);

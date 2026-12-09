@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { aimAt, createBrain, botInputs, type BotBrain } from '../bots/bot';
-import { createGame, eyePos, step } from './game';
+import { createGame, eyePos, playerHeight, step } from './game';
 import { v3 } from './math';
-import { HANDLING } from './tuning';
+import { HANDLING, PLAYER } from './tuning';
 import { NO_INPUT, type GameState, type PlayerInput, type SimEvent } from './types';
 
 function idle(state: GameState): PlayerInput[] {
@@ -569,5 +569,105 @@ describe('holding a ball', () => {
     runTicks(s, 60 * 60);
     expect(p.held).toBe(ball.id);
     expect(ball.state).toBe('held');
+  });
+});
+
+describe('tumble dodge', () => {
+  function diver(): { s: GameState; me: GameState['players'][number] } {
+    const s = createGame({ seed: 1, teamSize: 1 });
+    live(s);
+    const me = s.players[0]!;
+    me.pos = v3(-6, 0, 0);
+    return { s, me };
+  }
+  const press = (over: Partial<PlayerInput> = {}) => (s: GameState) => {
+    const all = idle(s);
+    all[0] = { ...all[0]!, dodge: true, ...over };
+    return all;
+  };
+  const ticks = Math.round(PLAYER.diveTime * 60);
+
+  it('dives about 4.5 m in the held direction, low, then stands again', () => {
+    const { s, me } = diver();
+    me.pos = v3(-5, 0, -3);
+    const ev = runTicks(s, 1, press({ moveX: 1 }));
+    expect(ev.some((e) => e.t === 'dive')).toBe(true);
+    runTicks(s, 10);
+    expect(playerHeight(me)).toBe(PLAYER.diveHeight);
+    runTicks(s, ticks);
+    expect(me.diveT).toBe(0);
+    expect(playerHeight(me)).toBe(PLAYER.height);
+    expect(me.pos.x).toBeCloseTo(-5, 1); // facing +x, so right is +z
+    expect(me.pos.z + 3).toBeGreaterThan(4);
+    expect(me.pos.z + 3).toBeLessThan(5);
+  });
+
+  it('goes forward with no direction held, and cannot be steered', () => {
+    const { s, me } = diver();
+    runTicks(s, 1, press());
+    runTicks(s, 20, press({ moveX: 1, moveZ: -1 }));
+    expect(me.pos.x).toBeGreaterThan(-5);
+    expect(me.pos.z).toBeCloseTo(0, 2);
+  });
+
+  it('costs stamina, has a cooldown, and holding the key does not repeat it', () => {
+    const { s, me } = diver();
+    runTicks(s, 1, press({ moveX: 1 }));
+    expect(me.stamina).toBeCloseTo(PLAYER.staminaMax - PLAYER.diveStaminaCost, 5);
+    runTicks(s, ticks + 5, press());
+    expect(me.diveT).toBe(0);
+    runTicks(s, 1);
+    runTicks(s, 1, press()); // a fresh press, still cooling down
+    expect(me.diveT).toBe(0);
+    runTicks(s, Math.round(PLAYER.diveCooldown * 60) + 1);
+    me.stamina = PLAYER.diveStaminaCost / 2;
+    me.staminaIdle = 0;
+    runTicks(s, 1, press()); // too tired
+    expect(me.diveT).toBe(0);
+    runTicks(s, 1);
+    me.stamina = PLAYER.staminaMax;
+    runTicks(s, 1, press({ moveX: -1 }));
+    expect(me.diveT).toBeGreaterThan(0);
+  });
+
+  it('keeps a held ball, drops the wind-up, and cannot throw or catch until it ends', () => {
+    const { s, me } = diver();
+    const ball = s.balls[0]!;
+    ball.state = 'held'; ball.holder = 0; me.held = ball.id;
+    runTicks(s, 20, press({ dodge: false, primary: true }));
+    expect(me.action.kind).toBe('aim');
+    runTicks(s, 1, press({ primary: true, moveX: 1 }));
+    expect(me.diveT).toBeGreaterThan(0);
+    expect(me.action.kind).toBe('none');
+    runTicks(s, 5);
+    runTicks(s, 5, press({ dodge: false, primary: true }));
+    expect(me.action.kind).toBe('none');
+    expect(me.held).toBe(ball.id);
+  });
+
+  it('goes under a ball at head height but is still knocked out by a low one', () => {
+    for (const [y, life] of [[1.5, 'active'], [0.5, 'out']] as const) {
+      const { s, me } = diver();
+      runTicks(s, 1, press({ moveX: 1 }));
+      runTicks(s, 5);
+      const ball = s.balls[0]!;
+      Object.assign(ball, { state: 'live', thrower: 1, throwerTeam: 1, pos: v3(me.pos.x + 1, y, me.pos.z + 0.3), vel: v3(-20, 0, 7) });
+      runTicks(s, 8);
+      expect(me.life, `ball at ${y} m`).toBe(life);
+    }
+  });
+});
+
+describe('sprint', () => {
+  it('builds from run speed to sprint speed over about a quarter of a second', () => {
+    const s = createGame({ seed: 1, teamSize: 1 });
+    live(s);
+    const me = s.players[0]!;
+    me.pos = v3(-8, 0, 0);
+    const go = (st: GameState) => { const a = idle(st); a[0] = { ...a[0]!, moveZ: 1, sprint: true }; return a; };
+    runTicks(s, 8, go);
+    expect(Math.hypot(me.vel.x, me.vel.z)).toBeLessThan(PLAYER.sprintSpeed - 0.5);
+    runTicks(s, 18, go);
+    expect(Math.hypot(me.vel.x, me.vel.z)).toBeCloseTo(PLAYER.sprintSpeed, 1);
   });
 });

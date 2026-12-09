@@ -65,6 +65,7 @@ export function playEvents(events: SimEvent[], local: number, timeScale = 1): vo
       case 'catch': hiss(0.06, 0.8, 2500); tone(880, 0.15, 0.2, 'sine', 1.5); break;
       case 'block': tone(e.broke ? 140 : 300, e.broke ? 0.25 : 0.1, 0.4, 'square', 0.8); break;
       case 'dash': hiss(0.12, 0.25, 1400); break;
+      case 'dive': hiss(0.3, 0.25, 900); break;
       case 'slowmo': toneRaw(400, 1.2, 0.3, 'sine', 0.25); hissRaw(0.8, 0.3, 300); break;
       case 'target_spawn': tone(1320, 0.3, 0.2); setTimeout(() => tone(1760, 0.4, 0.2), 150); break;
       case 'target_hit': tone(880, 0.2, 0.3, 'triangle'); setTimeout(() => tone(1320, 0.5, 0.3, 'triangle'), 120); break;

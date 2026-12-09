@@ -2,6 +2,17 @@
 
 *Status as of 2026-10-21 (Phase 0 and 1 complete; Phase 2 next). Read this first, then `PROJECT_PLAN.md` (the source of truth for design and architecture) and `CLAUDE.md` (coding guidelines).*
 
+## 2026-12-10: movement rework and the tumble dodge
+
+- **Asked:** movement is robotic, limbs stay too close together, no sense of velocity or of tucking into a sprint; the tumble dodge was still missing. Done by the lead directly, no swarm.
+- **Cause of the close limbs:** a sign error in the old run. Both thighs always swung forward, so the trailing leg never went behind the body.
+- **Motion (`src/anim/gait.ts`, `clips.ts` rewritten):** foot positions come first and the joint angles are solved from them, so planted feet stay put. The stride lengthens with speed and has a flight phase; feet roll onto the toes. Hips turn toward the travel direction while the chest keeps the aim. Running backward has its own cycle. The body leans into acceleration, with a deep tuck at the launch of a sprint that rises into a steady lean. Changes of state fade over 0.16 s.
+- **Speed:** sprint now builds from 5 to 7 m/s over about 0.25 s (`PLAYER.sprintAccel`). The third-person view now widens with speed (it was first person only). The camera eases down for crouch, slide and dive instead of cutting.
+- **Tumble dodge:** rules in `PROJECT_PLAN.md` §4.2, numbers in `PLAYER.dive*`. Uses input flag 64 and snapshot flag 64; the time left shares the trip timer's slot, so packets are no bigger. Predicted like the other moves. Client and Worker must be deployed together.
+- **Tests changed:** the old strafe and arm-angle tests described the old shuffle and were replaced by tests for foot slip, leg split, sprint lean and the roll staying above the floor. The per-frame limit is still 0.35 rad, 0.45 for knees.
+- **Checked:** 184 tests; contact sheets for both builds; the real offline game stepped headless with real key presses; local Worker: room-check OK, net-check fix p90 0.5 cm (net-check does not dodge; a predictor test covers that).
+- **Not yet checked:** how it feels at full frame rate, the first-person view of the dodge, and a dodge between two real online players. Bots do not use the dodge.
+
 ## 2026-12-02: play-test 3 (charge, pickup, ragdolls, latency)
 
 - **Asked:** charging a throw is not smooth; picking up a ball lags; other players go straight to the bench without a ragdoll (yours ragdolls); each player saw about 400 ms visual lag and 300 ms input lag; a 5 s ragdoll before the bench in Classic (other modes will respawn).
@@ -120,6 +131,7 @@ That puts the project at roughly week 1 of a ~37-week part-time plan, and ahead 
 | C | Crouch |
 | Space | Jump |
 | A/D + Space | Sidestep dash |
+| F (+ direction) | Tumble dodge: dive, then roll to your feet |
 | Slide | Triggered from a sprint |
 | E | Pick up or catch. With a ball, press and hold E to raise it as a shield. |
 | Left click / Q | Throw. Q exists for trackpad players. |

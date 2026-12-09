@@ -48,6 +48,10 @@ export interface AnimInput {
   /** Seconds since the sidestep dash started, or -1. */
   dashT: number;
   dashSide: -1 | 0 | 1;
+  /** Tumble dodge progress 0..1 (dive, roll, back on your feet), or -1. */
+  diveT: number;
+  /** Direction of the dive, radians to the right of where the player faces. */
+  diveDir: number;
   holding: boolean;
   action: 'none' | 'pickup' | 'aim' | 'catch' | 'block';
   actionT: number;
@@ -67,13 +71,32 @@ export interface AnimState {
   /** Smoothed values so pose changes blend instead of snapping. */
   lean: number;
   crouch: number;
+  /** Seconds, for breathing and weight shifts at rest. */
+  time: number;
+  /** Smoothed sprint 0..1, and the launch tuck that fades once up to speed. */
+  sprint: number;
+  tuck: number;
+  /** Smoothed hip turn toward the travel direction (+ right), and whether the legs run backward. */
+  hipTurn: number;
+  backward: boolean;
+  /** Lagged forward and rightward velocity: the difference to the real one is the acceleration the body leans into. */
+  lagF: number;
+  lagS: number;
+  /** Blend between states: the pose difference at the last change fades out. */
+  mode: string;
+  last: number[];
+  offset: number[];
+  offsetT: number;
 }
 
 /** How long the release and follow-through last: the view sets AnimState.throwT to this on a throw. */
 export const THROW_ANIM_S = 0.45;
 
 export function newAnimState(): AnimState {
-  return { walkPhase: 0, throwT: 0, catchT: 0, lean: 0, crouch: 0 };
+  return {
+    walkPhase: 0, throwT: 0, catchT: 0, lean: 0, crouch: 0, time: 0, sprint: 0, tuck: 0,
+    hipTurn: 0, backward: false, lagF: 0, lagS: 0, mode: '', last: [], offset: [], offsetT: 0,
+  };
 }
 
 export function restPose(): Pose {

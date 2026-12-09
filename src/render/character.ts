@@ -294,7 +294,7 @@ export function pose(c: Character, p: PoseInput): void {
   const out = computePose(c.anim, {
     body: c.body, dt: p.dt, speed: p.speed, forward: 1, strafe: 0, pitch: p.pitch,
     crouching: p.crouching, sliding: p.sliding, sprinting: !!p.sprinting, airborne: p.airborne,
-    dashT: -1, dashSide: 0, holding: p.holding, action: p.action, actionT: p.actionT,
+    dashT: -1, dashSide: 0, diveT: -1, diveDir: 0, holding: p.holding, action: p.action, actionT: p.actionT,
     windup: p.windup, sitting: !!p.sitting,
   });
   c.throwAnim = c.anim.throwT;
