@@ -2,6 +2,12 @@
 
 *Status as of 2026-10-21 (Phase 0 and 1 complete; Phase 2 next). Read this first, then `PROJECT_PLAN.md` (the source of truth for design and architecture) and `CLAUDE.md` (coding guidelines).*
 
+## 2026-12-10 (later): the menu scrolls
+
+- **Asked:** the menu is taller than the screen and cannot be scrolled.
+- **Cause and fix (`src/app/style.css`):** the page turns scrolling off for the game and `.overlay` never turned it back on; centring also cut off the top. All overlays (menu, pause, end of match) now scroll when they are too tall. The key list is in two columns (one on narrow screens), so the menu is 1128 px tall instead of 1302.
+- **Checked:** headless with the mouse wheel at 1280x600, 1440x780, 1920x1080 and 390x700: the title shows at the top and the last link is reachable.
+
 ## 2026-12-10: movement rework and the tumble dodge
 
 - **Asked:** movement is robotic, limbs stay too close together, no sense of velocity or of tucking into a sprint; the tumble dodge was still missing. Done by the lead directly, no swarm.

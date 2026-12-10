@@ -10,8 +10,9 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: #0c1018; color: var(--ink); }
 canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
 .hidden { display: none !important; }
-.overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.45); z-index: 10; padding: 16px; }
-.panel { background: var(--panel); border: 1px solid #2c3444; border-radius: 12px; padding: 28px 32px; max-width: 640px; width: 100%; text-align: center; }
+/* Scrolls when the panel is taller than the screen; the panel's auto margins centre it without cutting off the top. */
+.overlay { position: fixed; inset: 0; display: flex; overflow-y: auto; background: rgba(0, 0, 0, 0.45); z-index: 10; padding: 16px; }
+.panel { background: var(--panel); border: 1px solid #2c3444; border-radius: 12px; padding: 28px 32px; max-width: 640px; width: 100%; margin: auto; text-align: center; }
 h1 { margin: 0; font-size: 44px; letter-spacing: 3px; color: var(--accent); }
 h1 span { color: var(--ink); font-weight: 400; }
 .sub { margin: 6px 0 20px; opacity: 0.75; }
@@ -91,12 +92,14 @@ body.slowmo #hud::before { content: ''; position: absolute; inset: 0; background
 #score { top: 58px; }
 
 /* Key bindings list in the menu */
-.keys { grid-column: 1 / -1; text-align: left; border-top: 1px solid #2c3444; padding-top: 10px; }
+.keys { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; column-gap: 24px; text-align: left; border-top: 1px solid #2c3444; padding-top: 10px; }
+.keys h3, .keys .regrow { grid-column: 1 / -1; }
 .keys h3 { margin: 0 0 8px; font-size: 12px; letter-spacing: 2px; text-transform: uppercase; opacity: 0.7; }
 .keys .krow { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; padding: 3px 0; font-size: 13px; }
 .keys .key { display: inline-block; min-width: 86px; text-align: center; padding: 2px 8px; border: 1px solid #3a4456; border-bottom-width: 3px; border-radius: 6px; background: #1a2130; font-family: ui-monospace, monospace; font-size: 12px; }
 .keys button { font-size: 11px; letter-spacing: 1px; padding: 5px 12px; margin: 0; }
 .keys .regrow { margin-top: 8px; text-align: center; }
+@media (max-width: 560px) { .keys { grid-template-columns: 1fr; } }
 
 /* End-of-match screen */
 .endpanel { max-width: 620px; }
