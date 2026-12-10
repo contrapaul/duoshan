@@ -5,7 +5,7 @@ function input(over: Partial<FeelInput> = {}): FeelInput {
   return {
     dt: 1 / 60, speed: 0, forward: 0, strafe: 0, vy: 0,
     onGround: true, sprinting: false, crouching: false, sliding: false,
-    dashT: -1, dashSide: 0, ...over,
+    dashT: -1, dashSide: 0, thirdPerson: false, ...over,
   };
 }
 
@@ -54,6 +54,20 @@ describe('cameraFeel', () => {
     expect(landing.y).toBeLessThan(-0.05); // dipped down
     const after = run(st, input({ onGround: true, vy: 0 }), 0.4);
     expect(Math.abs(after.y)).toBeLessThan(0.02);
+  });
+
+  it('bobs twice per stride in first person and not at all in third', () => {
+    const turns = (thirdPerson: boolean) => {
+      const st = newFeelState();
+      const inp = input({ speed: 7, forward: 7, sprinting: true, thirdPerson });
+      run(st, inp, 2);
+      let n = 0, a = cameraFeel(st, inp).y, b = cameraFeel(st, inp).y;
+      for (let i = 0; i < 120; i++) { const c = cameraFeel(st, inp).y; if (b > a + 1e-6 && b > c + 1e-6) n++; a = b; b = c; }
+      return n / 2; // peaks per second
+    };
+    expect(turns(false)).toBeGreaterThan(2.5);
+    expect(turns(false)).toBeLessThan(4);
+    expect(turns(true)).toBe(0);
   });
 
   it('bob is zero in the air', () => {

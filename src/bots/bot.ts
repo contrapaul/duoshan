@@ -115,7 +115,7 @@ export function botInput(state: GameState, p: Player, brain: BotBrain): PlayerIn
       const aligned = Math.abs(angleDiff(brain.yaw, aim.yaw + brain.errYaw)) < 0.08;
       if (distXZ(p.pos, target.pos) < range && aligned) {
         if (!brain.primary && brain.holdT === 0) {
-          brain.holdFor = def.windup + nextFloat(brain.rng) * 0.8;
+          brain.holdFor = def.windup + nextFloat(brain.rng) * 0.4;
           // Aim error is sampled once per throw.
           brain.errYaw = nextGauss(brain.rng) * skill.aimErr;
           brain.errPitch = nextGauss(brain.rng) * skill.aimErr * 0.6;

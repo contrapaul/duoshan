@@ -1,11 +1,13 @@
 /**
- * First-person camera feel (lead contract, filled in by the feel role).
+ * Camera feel (lead contract, filled in by the feel role).
  *
  * Pure: no DOM, no three. The view calls `cameraFeel` once per rendered frame
  * with what the local player is doing and adds the returned offsets to the
  * eye position and camera angles. Everything here is cosmetic: it never moves
  * the player, only the camera.
  */
+
+import { stride } from '../anim/gait';
 
 export interface FeelInput {
   /** Frame time in seconds (already scaled by slow motion). */
@@ -26,6 +28,7 @@ export interface FeelInput {
   dashT: number;
   /** -1 left, +1 right, 0 none. */
   dashSide: number;
+  thirdPerson: boolean;
 }
 
 export interface FeelState {
@@ -71,9 +74,8 @@ export function newFeelState(): FeelState {
 }
 
 // Tuning (cosmetic, not gameplay). Kept here next to the logic.
-const STEP_RATE = 3.0; // radians of phase per metre travelled
-const BOB_RUN = 0.03; // vertical bob at run, metres
-const BOB_SPRINT = 0.045; // vertical bob at sprint, metres
+const BOB_RUN = 0.018; // vertical bob at run, metres
+const BOB_SPRINT = 0.028; // vertical bob at sprint, metres
 const SWAY = 0.012; // sideways sway, metres
 const WALK_SPEED = 2.5; // speed at which speed-FOV starts
 const RUN_SPEED = 4.5; // speed at which speed-FOV saturates at +3
@@ -81,7 +83,7 @@ const TURN_SMOOTH_K = 12; // per-second smoothing for strafe roll
 const SPRINT_K = 10; // ease in over ~0.25 s
 const SLIDE_K = 10;
 const BOB_K = 6;
-const FOV_RATE = 60; // max degrees per second
+const FOV_K = 6; // ease, so speed changes never jolt the view
 const MAX_FOV = 12;
 const MAX_Y = 0.15;
 const MAX_ROLL = 0.08;
@@ -109,10 +111,13 @@ export function cameraFeel(st: FeelState, p: FeelInput): CamOffset {
   // Step bob (distance based).
   const bobTarget = p.onGround && p.speed > 0.1 ? 1 : 0;
   st.bob += (bobTarget - st.bob) * smooth(BOB_K, dt);
-  st.phase += p.speed * dt * STEP_RATE;
+  // One phase turn is one full stride of the drawn legs, so the bob falls on the footsteps.
+  st.phase += (p.speed * dt / stride(p.speed, p.crouching).length) * 2 * Math.PI;
   const bobAmp = (BOB_RUN + (BOB_SPRINT - BOB_RUN) * st.sprintF) * st.bob;
-  const bobY = bobAmp * Math.sin(2 * st.phase);
-  const sideSway = SWAY * st.bob * Math.sin(st.phase);
+  // A third-person camera is not on a head: no bob or sway.
+  const head = p.thirdPerson ? 0 : 1;
+  const bobY = head * bobAmp * Math.sin(2 * st.phase);
+  const sideSway = head * SWAY * st.bob * Math.sin(st.phase);
 
   // Landing impact: dip on the ground transition.
   if (!st.wasGround && p.onGround) {
@@ -141,9 +146,7 @@ export function cameraFeel(st: FeelState, p: FeelInput): CamOffset {
   const speedFov = clamp((p.speed - WALK_SPEED) / (RUN_SPEED - WALK_SPEED), 0, 1) * 3;
   const fovTarget = speedFov + st.sprintF * 8 + st.slideF * 6 + dashFactor * 4;
   const fovClamped = clamp(fovTarget, 0, MAX_FOV);
-  const maxDelta = FOV_RATE * dt;
-  const delta = clamp(fovClamped - st.fov, -maxDelta, maxDelta);
-  st.fov += delta;
+  st.fov += (fovClamped - st.fov) * smooth(FOV_K, dt);
 
   // Vertical: bob, sprint dip, landing dip, slide dip.
   const yTarget = bobY - 0.06 * st.sprintF - st.dip - 0.05 * st.slideF;

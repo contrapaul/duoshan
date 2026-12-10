@@ -619,6 +619,11 @@ function updateActions(state: GameState, p: Player, input: PlayerInput): void {
     p.action = { kind: 'aim', t: 0, released: false };
   }
   if (released && p.action.kind === 'aim') p.action.released = true;
+  // Hands free and walking over a ball: scoop it up.
+  if (p.action.kind === 'none' && p.held < 0 && p.onGround) {
+    const ball = ballUnderfoot(state, p);
+    if (ball) p.action = { kind: 'pickup', t: 0, ballId: ball.id };
+  }
 
   const a = p.action;
   switch (a.kind) {
@@ -666,6 +671,18 @@ function updateActions(state: GameState, p: Player, input: PlayerInput): void {
       break;
   }
 
+}
+
+/** The nearest loose ball at the player's feet, whichever way they face. */
+export function ballUnderfoot(state: GameState, p: Player): Ball | undefined {
+  let best: Ball | undefined;
+  let bestD = HANDLING.walkPickupRange;
+  for (const b of state.balls) {
+    if ((b.state !== 'rest' && b.state !== 'dead') || Math.abs(b.pos.y - p.pos.y) > 0.5) continue;
+    const d = distXZ(b.pos, p.pos);
+    if (d < bestD) { bestD = d; best = b; }
+  }
+  return best;
 }
 
 export function findPickup(state: GameState, p: Player): Ball | undefined {
@@ -975,10 +992,11 @@ function collideBallPlayers(state: GameState, ball: Ball): void {
       }
     }
   }
-  // Heavy balls at rest trip players who run, sprint or slide over them.
+  // Heavy balls at rest trip players who run, sprint or slide over them, unless they are picking that ball up.
   if (ball.type === 'heavy' && (ball.state === 'rest' || (ball.state === 'dead' && len(ball.vel) < 2))) {
     for (const p of state.players) {
       if (p.life !== 'active' || !p.onGround) continue;
+      if (p.action.kind === 'pickup' && p.action.ballId === ball.id) continue;
       if (distXZ(p.pos, ball.pos) < PLAYER.radius * 0.8 + def.radius && lenXZ(p.vel) > PLAYER.runSpeed * 0.8) {
         const d = norm(v3(p.vel.x, 0, p.vel.z));
         trip(state, p, 'heavy', v3(d.x * 4, 1, d.z * 4));

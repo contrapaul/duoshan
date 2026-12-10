@@ -56,7 +56,7 @@ describe('ball handling', () => {
   function throwAt(s: GameState, catchAtTick: number | null, blockTick: number | null = null): SimEvent[] {
     const a = s.players[0]!;
     const b = s.players[1]!;
-    // Fully aimed throw (1.2 s hold → tightest spread) with a ballistic solution.
+    // Fully aimed throw (held past full charge → tightest spread) with a ballistic solution.
     const { yaw, pitch } = aimAt(a, b, 18, 1);
     const events: SimEvent[] = [];
     for (let t = 0; t < 180; t++) {
@@ -669,5 +669,41 @@ describe('sprint', () => {
     expect(Math.hypot(me.vel.x, me.vel.z)).toBeLessThan(PLAYER.sprintSpeed - 0.5);
     runTicks(s, 18, go);
     expect(Math.hypot(me.vel.x, me.vel.z)).toBeCloseTo(PLAYER.sprintSpeed, 1);
+  });
+});
+
+describe('walking over a ball', () => {
+  function walker(type: 'standard' | 'heavy', over: Partial<PlayerInput> = {}) {
+    const s = createGame({ seed: 1, teamSize: 1, ballTypes: [type, 'standard'] });
+    live(s);
+    const me = s.players[0]!;
+    me.pos = v3(-7, 0, 0);
+    const ball = s.balls[0]!;
+    ball.pos = v3(-5, ball.pos.y, 0);
+    s.balls[1]!.pos = v3(8, 0.15, 4);
+    const go = (st: GameState) => { const a = idle(st); a[0] = { ...a[0]!, moveZ: 1, ...over }; return a; };
+    return { s, me, ball, go };
+  }
+
+  it('picks it up with empty hands and no button', () => {
+    const { s, me, ball, go } = walker('standard');
+    runTicks(s, 45, go);
+    expect(me.held).toBe(ball.id);
+  });
+
+  it('leaves it alone when the hands are full', () => {
+    const { s, me, ball, go } = walker('standard');
+    const mine = s.balls[1]!;
+    mine.state = 'held'; mine.holder = 0; me.held = mine.id;
+    runTicks(s, 45, go);
+    expect(me.held).toBe(mine.id);
+    expect(ball.state).toBe('rest');
+  });
+
+  it('a heavy ball is picked up even at a sprint, without a trip', () => {
+    const free = walker('heavy', { sprint: true });
+    runTicks(free.s, 45, free.go);
+    expect(free.me.held).toBe(free.ball.id);
+    expect(free.me.life).toBe('active');
   });
 });

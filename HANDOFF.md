@@ -2,6 +2,16 @@
 
 *Status as of 2026-10-21 (Phase 0 and 1 complete; Phase 2 next). Read this first, then `PROJECT_PLAN.md` (the source of truth for design and architecture) and `CLAUDE.md` (coding guidelines).*
 
+## 2026-12-10 (evening): faster charge, walk-over pickup, smoother camera
+
+- **Asked:** charge shots twice as fast; pick up a ball by walking over it with hands free; a smoother camera. The new movement is approved. The map builder is at https://duoshan.contrapaul.com/editor.
+- **Charge:** full charge 0.6 s (was 1.2) and every wind-up halved, so tap throws are quicker too. Bots hold for half as long, to match.
+- **Walk-over pickup:** `ballUnderfoot`, `HANDLING.walkPickupRange`. Works facing any way and at a sprint, not while diving or in the air. Online it is predicted. Two prediction faults fixed with it: a snapshot during a pickup lost track of which ball, and a ball thrown before the referee answered could be picked up again.
+- **Camera:** the bob ran at about twice the step rate; it now follows the stride, is smaller, and is off in third person. The third-person camera trails slightly (`FOLLOW_K`). FOV eases. Online, your position is drawn between ticks (it stepped at 60 Hz). Same inputs, old to new, third person: vertical jolt 21 to 2.6 mm per frame, sideways dash jolt 201 to 66 mm.
+- **Bot stalls fixed (own commit, not asked):** bots never crossed the back line, so balls resting behind it ended play. Over a minute without a throw: 24 of 32 bot matches before, 1 of 32 after; all 32 now end on round wins (9 before).
+- **Open:** a resting heavy ball has never tripped anyone, though §4.5 says it should: resting balls skip the check. Left for the owner. In overtime, balls behind the shrunk line cannot be reached by anyone.
+- **Not yet checked:** the feel on a real screen, and online between two machines.
+
 ## 2026-12-10 (later): the menu scrolls
 
 - **Asked:** the menu is taller than the screen and cannot be scrolled.

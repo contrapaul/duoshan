@@ -9,7 +9,7 @@
  * the inputs sent since, and eases out any small difference so a correction
  * never shows as a jump. The referee stays authoritative.
  */
-import { stepOwnPlayer } from '../sim/game';
+import { ballUnderfoot, findPickup, stepOwnPlayer } from '../sim/game';
 import { DT, PLAYER } from '../sim/tuning';
 import type { GameState, Player, PlayerInput } from '../sim/types';
 import type { Vec3 } from '../sim/math';
@@ -40,6 +40,8 @@ function clone(p: Player): Player {
 export class LocalPredictor {
   private self: Player | undefined;
   private acc = 0;
+  /** Your position one tick ago, so frames between ticks can be drawn between the two. */
+  private prevPos: Vec3 = { x: 0, y: 0, z: 0 };
   private sent: Sent[] = [];
   private offset = { x: 0, y: 0, z: 0 };
   /** How far the last snapshot moved your prediction, metres (the on-screen "fix" readout). */
@@ -49,6 +51,8 @@ export class LocalPredictor {
    * hand) until the referee's throw arrives, so the arm does not drop first.
    */
   thrownFrom: Player['action'] | undefined;
+  /** The ball the prediction threw: still loose or held in the referee's last word, so it must not be picked up again. */
+  private thrownBall = -1;
 
   /** The predicted player, or undefined before the first snapshot. */
   get player(): Player | undefined {
@@ -62,6 +66,14 @@ export class LocalPredictor {
     return { x: p.pos.x + this.offset.x, y: p.pos.y + this.offset.y, z: p.pos.z + this.offset.z };
   }
 
+  /** Like `display`, but `alpha` (0..1) of the way from the last tick to this one: smooth at any frame rate. */
+  displayAt(alpha: number): Vec3 | undefined {
+    const d = this.display;
+    if (!d) return undefined;
+    const p = this.self!.pos, q = this.prevPos, k = 1 - alpha;
+    return { x: d.x + (q.x - p.x) * k, y: d.y + (q.y - p.y) * k, z: d.z + (q.z - p.z) * k };
+  }
+
   /**
    * One frame: the input just sent (with its seq) moves the predicted player
    * by `dt` real seconds, in whole sim ticks. `ctx` supplies phase, arena and
@@ -70,6 +82,7 @@ export class LocalPredictor {
   advance(ctx: GameState, seq: number, input: PlayerInput, dt: number): void {
     const p = this.self;
     if (!p) return;
+    this.prevPos = { ...p.pos };
     this.acc = this.run(ctx, p, input, dt, this.acc);
     this.sent.push({ seq, input, dt, after: clone(p), acc: this.acc });
     if (this.sent.length > MAX_PENDING) this.sent.shift();
@@ -93,9 +106,15 @@ export class LocalPredictor {
     base.life = server.life;
     base.stamina = server.stamina;
     base.tripT = server.tripT;
+    const grabbing = base.action.kind === 'pickup' ? base.action.ballId : undefined;
     base.action = structuredClone(server.action);
+    // The wire does not say which ball is being picked up.
+    if (base.action.kind === 'pickup' && base.action.ballId < 0) {
+      base.action.ballId = grabbing ?? (ballUnderfoot(ctx, base) ?? findPickup(ctx, base))?.id ?? -1;
+    }
     base.held = server.held;
     if (server.held < 0) this.thrownFrom = undefined;
+    this.thrownBall = -1; // the replay sets it again if the throw is still on its way
     if (server.slideT <= 0) base.slideT = 0;
     else if (base.slideT <= 0) base.slideT = server.slideT;
     if (server.diveT <= 0) base.diveT = 0;
@@ -113,6 +132,11 @@ export class LocalPredictor {
       s.after = clone(base);
       s.acc = acc;
     }
+    // The correction moves the last tick too, so drawing between ticks stays smooth.
+    const old = this.self?.pos ?? base.pos;
+    this.prevPos = this.self
+      ? { x: this.prevPos.x + base.pos.x - old.x, y: this.prevPos.y + base.pos.y - old.y, z: this.prevPos.z + base.pos.z - old.z }
+      : { ...base.pos };
     this.self = base;
     this.acc = acc;
     if (!before) return;
@@ -128,8 +152,12 @@ export class LocalPredictor {
     ctx.dt = DT * ctx.timeScale;
     while (acc >= DT) {
       const aim = p.action.kind === 'aim' && p.held >= 0 ? structuredClone(p.action) : undefined;
+      const { balls } = ctx;
+      const held = p.held;
+      if (this.thrownBall >= 0) ctx.balls = balls.map((b) => (b.id === this.thrownBall ? { ...b, state: 'live' } : b));
       stepOwnPlayer(ctx, p, input);
-      if (aim && p.held < 0) this.thrownFrom = aim;
+      ctx.balls = balls;
+      if (aim && p.held < 0) { this.thrownFrom = aim; this.thrownBall = held; }
       acc -= DT;
     }
     return acc;

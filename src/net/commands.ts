@@ -40,6 +40,11 @@ export class CommandClock {
   private acc = 0;
   private pressed: Latched = NO_LATCH;
 
+  /** How far into the next tick the last frame was, 0..1. */
+  get alpha(): number {
+    return this.acc / DT;
+  }
+
   /** Called once per render frame with the frame's input; returns the commands to send now. */
   frame(dt: number, input: PlayerInput): PlayerInput[] {
     // A click between two ticks still reaches the next command.

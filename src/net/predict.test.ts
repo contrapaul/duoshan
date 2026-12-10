@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createGame, step } from '../sim/game';
-import { DT } from '../sim/tuning';
+import { DT, PLAYER } from '../sim/tuning';
+import { CommandClock } from './commands';
 import { NO_INPUT, type PlayerInput } from '../sim/types';
 import { LocalPredictor } from './predict';
 import { applySnapshot, decodeSnapshot, encodeSnapshot } from './snapshot';
@@ -151,5 +152,51 @@ describe('LocalPredictor actions', () => {
     expect(pr.player!.held).toBe(-1);
     expect(pr.thrownFrom?.kind).toBe('aim');
     expect(b.state).toBe('rest');
+  });
+
+  it('walking over a ball picks it up once, on the same tick as the referee, through the wire format', () => {
+    const server = playing();
+    const client = playing();
+    for (const s of [server, client]) {
+      const me = s.players[0]!;
+      Object.assign(s.balls[0]!, { state: 'rest', pos: { x: me.pos.x + 2, y: 0.15, z: me.pos.z }, vel: { x: 0, y: 0, z: 0 } });
+    }
+    const pr = new LocalPredictor();
+    pr.reconcile(client, client.players[0]!, -1);
+    const go: PlayerInput = { ...NO_INPUT, moveZ: 1, yaw: 0 };
+    const LAG = 18;
+    const predicted: number[] = [], real: number[] = [];
+    for (let i = 0; i < 70; i++) {
+      pr.advance(client, i, go, DT);
+      predicted.push(pr.player!.held);
+      if (i < LAG) continue;
+      const all = server.players.map(() => NO_INPUT);
+      all[0] = go;
+      step(server, all);
+      real.push(server.players[0]!.held);
+      if (i % 2) continue;
+      applySnapshot(client, decodeSnapshot(encodeSnapshot(server)));
+      pr.reconcile(client, client.players[0]!, i - LAG);
+    }
+    expect(real.indexOf(0)).toBeGreaterThan(0);
+    expect(predicted.indexOf(0)).toBe(real.indexOf(0));
+    expect(predicted.slice(predicted.indexOf(0)).every((h) => h === 0)).toBe(true); // never flickers
+  });
+
+  it('draws evenly between ticks, whatever the frame rate', () => {
+    const s = playing();
+    const pr = new LocalPredictor();
+    pr.reconcile(s, s.players[0]!, -1);
+    const clock = new CommandClock();
+    const go: PlayerInput = { ...NO_INPUT, moveZ: 1, yaw: 0 };
+    let seq = 0, last = 0;
+    const steps: number[] = [];
+    for (let f = 0; f < 200; f++) {
+      for (const c of clock.frame(1 / 144, go)) pr.advance(s, seq++, c, DT);
+      const x = pr.displayAt(clock.alpha)!.x;
+      if (f > 60) steps.push(x - last);
+      last = x;
+    }
+    for (const d of steps) expect(d).toBeCloseTo(PLAYER.runSpeed / 144, 4);
   });
 });

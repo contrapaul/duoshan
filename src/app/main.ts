@@ -418,7 +418,7 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
           if (drawn) for (const events of pendingEvents.due(drawn.tick)) handleEvents(events);
           if (latest) overlaySelf(state, latest, predictor, myId);
           const pred = {
-            local: predictor.display,
+            local: predictor.displayAt(clock.alpha),
             players: f ? placePlayers(f) : undefined,
             balls: f ? placeBalls(f) : undefined,
           };

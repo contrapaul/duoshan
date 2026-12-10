@@ -21,6 +21,8 @@ const TEAMMATE = 0x3a86ff;
 const TRAIL_LEN = 10;
 /** Eye height above the seat surface when sitting. */
 const SEATED_EYE = 0.95;
+/** How quickly the third-person camera catches up (per second): about 25 cm behind at a run. */
+const FOLLOW_K = 20;
 const IDLE_ANIM: AnimInput = {
   body: 'masc', dt: 0, speed: 0, forward: 1, strafe: 0, pitch: 0, crouching: false, sliding: false, sprinting: false,
   airborne: false, dashT: -1, dashSide: 0, diveT: -1, diveDir: 0, holding: false, action: 'none', actionT: 0, windup: 0.25, sitting: false,
@@ -62,6 +64,8 @@ export class GameView {
   private dives = new Map<number, { t: number; heading: number }>();
   /** Smoothed eye height, so crouch, slide and dive lower the camera instead of cutting to it. */
   private eyeH = PLAYER.eyeStand;
+  /** The point the third-person camera follows: trails your head slightly, so starts, stops and dashes ease. */
+  private follow: THREE.Vector3 | undefined;
   private feelOff: CamOffset = { y: 0, side: 0, roll: 0, pitch: 0, fov: 0 };
   private headLock = 0;
   private lastHead = new THREE.Vector3();
@@ -390,6 +394,7 @@ export class GameView {
         dt, speed: active ? Math.hypot(me.vel.x, me.vel.z) : 0, forward: active ? fwd : 0, strafe: active ? side : 0,
         vy: me.vel.y, onGround: me.onGround || !active, sprinting: active && me.sprinting, crouching: me.crouching,
         sliding: me.slideT > 0 || me.diveT > 0, dashT, dashSide: dashT >= 0 ? (side > 0 ? 1 : -1) : 0,
+        thirdPerson: this.thirdPerson,
       });
       const o = this.feelOff;
       eye = v3(eye.x + r.x * o.side, eye.y + o.y, eye.z + r.z * o.side);
@@ -420,6 +425,11 @@ export class GameView {
     }
     if (this.thirdPerson) {
       const b = state.arena.bounds;
+      const at = new THREE.Vector3(eye.x, eye.y, eye.z);
+      // Jump straight there after a respawn or a change of view.
+      if (!this.follow || this.follow.distanceTo(at) > 2) this.follow = at;
+      else this.follow.lerp(at, 1 - Math.exp(-FOLLOW_K * dt));
+      eye = v3(this.follow.x, this.follow.y, this.follow.z);
       const cam = new THREE.Vector3(eye.x - f.x * 3 + r.x * 0.6, eye.y - f.y * 3 + 0.3, eye.z - f.z * 3 + r.z * 0.6);
       cam.x = Math.min(b.maxX - 0.3, Math.max(b.minX + 0.3, cam.x));
       cam.z = Math.min(b.maxZ - 0.3, Math.max(b.minZ + 0.3, cam.z));
@@ -427,6 +437,7 @@ export class GameView {
       this.camera.position.copy(cam);
       this.camera.lookAt(eye.x + f.x * 20 + r.x * 0.6, eye.y + f.y * 20 + 0.3, eye.z + f.z * 20 + r.z * 0.6);
     } else {
+      this.follow = undefined;
       if (seat) {
         this.camera.position.set(eye.x, eye.y, eye.z);
         this.camera.rotation.set(look.pitch, look.yaw - Math.PI / 2, 0, 'YXZ');

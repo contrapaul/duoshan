@@ -155,10 +155,11 @@ A player holds **at most one ball** **[DECISION]**. The left mouse button is con
 
 | Hands | Input | Result |
 |---|---|---|
+| Empty | Walk over a loose ball (within 0.6 m) | **Pick up** (0.15 s), no button (owner, 2026-12-10) |
 | Empty | Tap LMB **or E**, targeting a ball on the ground within 1.6 m | **Pick up** (0.15 s) |
 | Empty | Press and hold LMB **or E** with no ball in reach | **Catch stance** (§4.3.2) |
 | Holding | Tap LMB | **Quick throw.** Wind-up, then release (§4.3.1). |
-| Holding | Hold LMB (up to 1.2 s), release | **Aimed throw.** Spread shrinks as the hold lengthens. |
+| Holding | Hold LMB (up to 0.6 s), release | **Aimed throw.** Spread shrinks as the hold lengthens. |
 | Holding | **Hold** RMB | **Block stance**: the ball is held out in front as a physical shield (§4.3.3) |
 | Holding | E | Nothing |
 | Empty | RMB | Nothing, plus a "need a ball to block" hint the first few times |
@@ -169,7 +170,7 @@ Throwing, catching, and blocking work in every movement state (run, sprint, crou
 
 #### 4.3.1 Throwing
 - **Wind-up** ◆: Standard 0.25 s, Speed 0.25 s, Heavy **0.65 s** (longer than before, balancing its extra range per Playtest 1). Other players can see the wind-up animation. That tell is part of the skill.
-- **Aim charge:** holding LMB after the wind-up for up to 1.2 s shrinks the spread cone linearly from "quick" to "aimed" (it never reaches zero, per spec). Releasing before the wind-up finishes queues the throw at the end of the wind-up.
+- **Aim charge:** holding LMB after the wind-up, up to 0.6 s in all (halved with the wind-ups on 2026-12-10, owner), shrinks the spread cone linearly from "quick" to "aimed" (it never reaches zero, per spec). Releasing before the wind-up finishes queues the throw at the end of the wind-up.
 - **Spread cone** (half-angle) ◆: Standard quick 4.0° → aimed 1.2°. Speed quick 6.0° → aimed 0.6° (plus up to +15% speed when aimed). Heavy quick 3.0° → aimed 1.5°.
 - **Inherited velocity:** the ball inherits 50% of the thrower's horizontal velocity. Sprint-throws are stronger but less controlled.
 - **Throw origin:** hand position. Aim comes from the camera ray, corrected so that third-person camera offset doesn't let players throw from behind cover they can't see around. The server raycasts from the character's eyes.
@@ -1425,11 +1426,11 @@ Priority **A** = needed before or during Phase 0. **B** = needed before the phas
 | Wall trip threshold | a real sprint (not dash, slide or shove) at ≥ 6 m/s, within 30° of the wall normal |
 | Trip immunity after getting up | 2 s |
 | **Ball handling** | |
-| Pickup range / time | 1.6 m / 0.15 s |
+| Pickup range / time | 1.6 m / 0.15 s; walking over a ball: 0.6 m, no button |
 | Throw wind-up (Std/Spd/Hvy) | 0.25 / 0.25 / 0.65 s |
 | Ball diameter (Std/Spd/Hvy) | 0.30 / 0.27 / 0.34 m |
 | Heavy throw speed | 13.5 m/s (range ~11.5 m) |
-| Max aim charge | 1.2 s |
+| Max aim charge | 0.6 s, wind-up included (wind-up 0.125 s, heavy 0.325 s) |
 | Catch window / cooldown | 0.35 s / 0.5 s |
 | Catch volume / view cone | 0.7 m / 35° (Speed ball: 0.6 m / 30°) |
 | Block | Physics shield while RMB held; raise time 0.10 s (Std/Spd) / 0.25 s (Hvy); shield 0.45 m in front of chest; walk speed while raised |
