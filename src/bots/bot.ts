@@ -9,7 +9,7 @@ import { centerlineX } from '../sim/arena';
 import { eyePos, findPickup, sideDepth, teamSign } from '../sim/game';
 import { angleDiff, clamp, dist, distXZ, dot, len, norm, rightDir, sub, v3, viewDir, type Vec3 } from '../sim/math';
 import { nextFloat, nextGauss, type Rng } from '../sim/rng';
-import { BALLS, GRAVITY, PLAYER } from '../sim/tuning';
+import { BALLS, GRAVITY, HANDLING, PLAYER } from '../sim/tuning';
 import type { Ball, GameState, Player, PlayerInput } from '../sim/types';
 
 export type Difficulty = 'easy' | 'medium' | 'hard';
@@ -162,8 +162,8 @@ function finish(
   const depth = sideDepth(state, p.team, p.pos.x, p.pos.z);
   if (depth < 1.2 && wish.x * sign < 0) wish = v3(0, 0, wish.z);
   if (depth < 0.8) wish = v3(sign, 0, wish.z);
-  // §5.1 back line: never walk past the (possibly shrunk) boundary.
-  const bl = state.backLine;
+  // §5.1 back line: a boundary only once overtime shrinks it. Before that, balls behind it are fair to fetch.
+  const bl = state.backLine < state.arena.court.halfLength ? state.backLine : Infinity;
   const backGap = sign === 1 ? bl - p.pos.x : p.pos.x + bl;
   if (backGap < 0.6 && wish.x * sign > 0) wish = v3(0, 0, wish.z);
   if (backGap < 0.3) wish = v3(sign * -1, 0, wish.z);
@@ -264,7 +264,8 @@ function nearestFreeBall(state: GameState, p: Player): Ball | undefined {
   for (const b of state.balls) {
     if (b.state !== 'rest' && b.state !== 'dead') continue;
     if (sideDepth(state, p.team, b.pos.x, b.pos.z) < -0.9) continue; // out of reach on the other side
-    if (Math.abs(b.pos.z) > state.arena.bounds.maxZ - 0.5) continue;
+    // Behind the shrunk overtime line: nobody can reach it.
+    if (state.backLine < state.arena.court.halfLength && Math.abs(b.pos.x) > state.backLine + HANDLING.pickupRange - 0.6) continue;
     const d = distXZ(b.pos, p.pos);
     // Prefer balls nobody else on our team is closer to.
     const mateCloser = state.players.some((q) => q !== p && q.team === p.team && q.life === 'active' && q.held < 0 && distXZ(q.pos, b.pos) < d - 1);

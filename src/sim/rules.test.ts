@@ -121,6 +121,21 @@ describe('overtime', () => {
 });
 
 describe('full match', () => {
+  it('bots fetch balls behind the back line, so play never stalls for long', () => {
+    for (const seed of [1, 2, 5, 8]) {
+      const s = createGame({ seed, teamSize: 3 });
+      const brains = new Map<number, BotBrain>();
+      for (const p of s.players) brains.set(p.id, createBrain(p, 'medium', seed + p.id));
+      const inputs: PlayerInput[] = [];
+      let last = 0, t = 0;
+      for (; t < 5 * 60 * 60 && s.phase !== 'match_end'; t++) {
+        botInputs(s, brains, inputs);
+        if (step(s, inputs).some((e) => e.t === 'throw' || e.t === 'round_start')) last = t;
+        expect(t - last, `seed ${seed}: ticks without a throw`).toBeLessThan(60 * 60);
+      }
+    }
+  }, 60_000);
+
   it('a bot-only 3v3 match always ends within 12 real minutes', () => {
     const s = createGame({ seed: 42, teamSize: 3 });
     const brains = new Map<number, BotBrain>();
