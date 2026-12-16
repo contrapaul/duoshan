@@ -61,7 +61,7 @@ function play(name) {
       const np = v.getUint8(8);
       const nb = v.getUint8(9);
       const hasTarget = v.getUint8(23) === 1;
-      const acksAt = 24 + (hasTarget ? 7 : 0) + np * 33 + nb * 14; // 14-byte ball block since slice 2c (velocity added)
+      const acksAt = 24 + (hasTarget ? 7 : 0) + np * 34 + nb * 14 + 1; // + the flag count, 0 in Classic; 14-byte ball block since slice 2c (velocity added)
       const expected = acksAt + 1 + v.getUint8(acksAt) * 5; // input acks: u8 count, then (u8 id, u32 seq)
       if (ev.data.byteLength !== expected) {
         state.layoutErr = state.layoutErr ?? `${ev.data.byteLength} != ${expected}`;
@@ -71,7 +71,7 @@ function play(name) {
       }
       const base = 24 + (hasTarget ? 7 : 0);
       for (let i = 0; i < np; i++) {
-        if (v.getUint8(base + 33 * i) !== i) state.layoutErr = state.layoutErr ?? `player id at block ${i}`;
+        if (v.getUint8(base + 34 * i) !== i) state.layoutErr = state.layoutErr ?? `player id at block ${i}`;
       }
     }
   };

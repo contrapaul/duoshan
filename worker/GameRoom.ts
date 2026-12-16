@@ -8,12 +8,13 @@
  * leaves; the next group of joiners gets a fresh match. A human who connects
  * mid-match takes over the least-used bot slot on the smaller team (§9.1
  * join-in-progress); if that slot is knocked out they spectate until it is
- * revived. Reconnect-with-slot-hold and Quick Play arrive in later slices.
+ * revived. The room's mode and map are stored when it is created, and kept in
+ * this object's own storage. Reconnect-with-slot-hold and Quick Play arrive in later slices.
  */
 import { DurableObject } from 'cloudflare:workers';
 import { createBrain, botInputs, type BotBrain } from '../src/bots/bot';
 import { CommandQueue } from '../src/net/commands';
-import { cleanName, decodeInput, roomPlayers, type RoomClientMsg, type RoomServerMsg } from '../src/net/protocol';
+import { cleanName, decodeInput, roomPlayers, type RoomClientMsg, type RoomServerMsg, type RoomSetup } from '../src/net/protocol';
 import { encodeSnapshot } from '../src/net/snapshot';
 import { createGame, step } from '../src/sim/game';
 import type { Rng } from '../src/sim/rng';
@@ -39,6 +40,7 @@ interface RoomEnv {
 export class GameRoom extends DurableObject<RoomEnv> {
   private rng: Rng = { s: 1 };
   private teamSize = 3;
+  private setup: RoomSetup = { mode: 'classic' };
   private seed = 0;
   private state: GameState | undefined;
   private brains = new Map<number, BotBrain>();
@@ -52,7 +54,20 @@ export class GameRoom extends DurableObject<RoomEnv> {
   private ticksDone = 0;
   private lastDirectoryPing = 0;
 
+  constructor(ctx: DurableObjectState, env: RoomEnv) {
+    super(ctx, env);
+    void ctx.blockConcurrencyWhile(async () => {
+      this.setup = (await ctx.storage.get<RoomSetup>('setup')) ?? this.setup;
+    });
+  }
+
   override async fetch(request: Request): Promise<Response> {
+    // Only the Worker can send this, once, as it creates the room (already checked by `roomSetup`).
+    if (request.method === 'POST') {
+      this.setup = await request.json<RoomSetup>();
+      await this.ctx.storage.put('setup', this.setup);
+      return new Response(null, { status: 204 });
+    }
     if (request.headers.get('Upgrade') !== 'websocket') {
       return new Response('Expected a WebSocket', { status: 426 });
     }
@@ -123,7 +138,7 @@ export class GameRoom extends DurableObject<RoomEnv> {
     p.name = cleanName(rawName, this.rng);
     this.brains.delete(id);
     this.humans.set(id, { ws, commands: new CommandQueue() });
-    this.send(ws, { t: 'welcome', code: this.ctx.id.name?.replace(/^room-/, '') ?? '', playerId: id, seed: this.seed, teamSize: s.players.length / 2, players: roomPlayers(s) });
+    this.send(ws, { t: 'welcome', code: this.ctx.id.name?.replace(/^room-/, '') ?? '', playerId: id, seed: this.seed, teamSize: s.players.length / 2, players: roomPlayers(s), ...this.setup });
     this.broadcast({ t: 'joined', player: { id, name: p.name, team: p.team, bot: false } });
     this.heartbeat();
   }
@@ -153,7 +168,7 @@ export class GameRoom extends DurableObject<RoomEnv> {
 
   private startMatch(): void {
     this.seed = nextInt(this.rng, 0xffffff) | 1;
-    this.state = createGame({ seed: this.seed, teamSize: this.teamSize, humans: [] });
+    this.state = createGame({ seed: this.seed, teamSize: this.teamSize, humans: [], ...this.setup });
     for (const p of this.state.players) this.brains.set(p.id, createBrain(p, 'medium', p.id + 1));
     this.ensureLoop();
     this.tickCount = 0;

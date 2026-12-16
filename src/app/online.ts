@@ -5,11 +5,11 @@
  * draws everything else from a snapshot buffer (src/net). Reconnect arrives
  * in Phase 2d.
  */
-import { encodeInput, type RoomClientMsg, type RoomServerMsg } from '../net/protocol';
+import { encodeInput, type RoomClientMsg, type RoomServerMsg, type RoomSetup } from '../net/protocol';
 import { decodeSnapshot, type Snapshot } from '../net/snapshot';
 import type { PlayerInput, SimEvent } from '../sim/types';
 
-export interface WelcomeMsg {
+export interface WelcomeMsg extends RoomSetup {
   code: string;
   playerId: number;
   seed: number;

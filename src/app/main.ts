@@ -22,7 +22,7 @@ import { LocalInput } from './input';
 import { OnlineSession, type WelcomeMsg } from './online';
 import { loadLocalMap } from '../editor/store';
 import { buildSigns } from '../render/signs';
-import { toArena, type MapDoc } from '../sim/map';
+import { mapFromArena, toArena, type MapDoc } from '../sim/map';
 import { hideEndScreen, showEndScreen } from './endscreen';
 import { ACTIONS, ACTION_LABELS, DEFAULT_BINDINGS, formatKey, loadBindings, saveBindings, type Action } from './keys';
 
@@ -113,7 +113,7 @@ let session: OnlineSession | undefined;
 
 const ROOM_RE = /^[A-HJ-NP-Z2-9]{5}$/;
 
-/** A map from the map builder's Play button: /?map=local:<id> (practice only for now). */
+/** A map from the map builder's Play button: /?map=local:<id>. A room you create plays it too. */
 const mapId = /^local:(.+)$/.exec(new URLSearchParams(location.search).get('map') ?? '')?.[1];
 let playMap: MapDoc | undefined;
 try { playMap = mapId ? loadLocalMap(localStorage, mapId) : undefined; } catch { playMap = undefined; }
@@ -199,7 +199,7 @@ async function start(): Promise<void> {
         playEvents(events, LOCAL, state.timeScale);
         for (const e of events) {
           if (e.t === 'match_end') {
-            showEndScreen({ state, local: LOCAL, online: false, matchEnd: { winner: e.winner, reason: e.reason }, onPlayAgain: () => void start(), onMenu: quitToMenu });
+            showEndScreen({ state, local: LOCAL, matchEnd: { winner: e.winner, reason: e.reason }, onPlayAgain: () => void start(), onMenu: quitToMenu });
           }
         }
         // Knocked out: once the kill camera ends you're in the bleachers, so face the court.
@@ -283,15 +283,15 @@ function overlaySelf(state: GameState, latest: GameState, predictor: LocalPredic
 /** Online rooms are 2 per side (4 players) while multiplayer is being tested. */
 const ONLINE_TEAM_SIZE = 2;
 
-async function startOnline(mode: 'create' | 'join'): Promise<void> {
+async function startOnline(how: 'create' | 'join'): Promise<void> {
   const s = readSettings();
   try {
     const prev = JSON.parse(localStorage.getItem('duoshan.settings') ?? '{}') as Record<string, unknown>;
     localStorage.setItem('duoshan.settings', JSON.stringify({ ...prev, ...s }));
   } catch { /* ignore */ }
   const status = (text: string) => { $('online-status').textContent = text; };
-  let code = mode === 'join' ? $<HTMLInputElement>('join-code').value.trim().toUpperCase() : '';
-  if (mode === 'join' && !ROOM_RE.test(code)) { status('Room codes are 5 letters/digits (no O, I, 1, 0).'); return; }
+  let code = how === 'join' ? $<HTMLInputElement>('join-code').value.trim().toUpperCase() : '';
+  if (how === 'join' && !ROOM_RE.test(code)) { status('Room codes are 5 letters/digits (no O, I, 1, 0).'); return; }
 
   running?.stop();
   session?.close();
@@ -300,8 +300,10 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
   $('loading').classList.remove('hidden');
 
   let roomUrl = '';
-  if (mode === 'create') {
-    const res = await fetch('/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ teamSize: ONLINE_TEAM_SIZE }) });
+  if (how === 'create') {
+    // Your own map goes along without its signs: rooms do not carry pictures.
+    const own = playMap && { map: mapFromArena(toArena(playMap)), mode: modesFor(playMap).includes(s.mode) ? s.mode : 'classic' };
+    const res = await fetch('/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ teamSize: ONLINE_TEAM_SIZE, ...own }) });
     const data = await res.json().catch(() => ({})) as { code?: string; url?: string; error?: string };
     if (!res.ok || !data.code || !data.url) { showMenu(); status(`Could not create a room (${data.error ?? res.status}).`); return; }
     code = data.code;
@@ -344,7 +346,7 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
     if (!state || !view || !h) return;
     for (const e of events) {
       if (e.t === 'match_end') {
-        showEndScreen({ state: state as GameState, local: myId, online: true, matchEnd: { winner: e.winner, reason: e.reason }, onPlayAgain: () => {}, onMenu: quitToMenu });
+        showEndScreen({ state: state as GameState, local: myId, matchEnd: { winner: e.winner, reason: e.reason }, onPlayAgain: () => input?.lock(), onMenu: quitToMenu });
       }
     }
     view.onEvents(state, events);
@@ -364,13 +366,14 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
   session = new OnlineSession(code, $<HTMLInputElement>('opt-name').value.trim(), {
     onWelcome: (w: WelcomeMsg) => {
       myId = w.playerId;
-      const st = createGame({ seed: w.seed, teamSize: w.teamSize, humans: [myId], arena: CLASSIC_GYM });
+      const opts = { seed: w.seed, teamSize: w.teamSize, humans: [myId], mode: w.mode, arena: w.arena ?? CLASSIC_GYM };
+      const st = createGame(opts);
       for (const rp of w.players) {
         const p = st.players[rp.id];
         if (p) { p.name = rp.name; p.bot = rp.bot; }
       }
       state = st;
-      latest = createGame({ seed: w.seed, teamSize: w.teamSize, humans: [myId], arena: CLASSIC_GYM });
+      latest = createGame(structuredClone(opts));
       void (async () => {
         const canvas = $<HTMLCanvasElement>('game');
         const v = await GameView.create(canvas, st, myId, s.quality);
@@ -507,7 +510,7 @@ $('quit').onclick = () => { quitToMenu(); };
 const shareMatch = /^\/r\/([A-HJ-NP-Z2-9]{5})/.exec(location.pathname);
 if (mapId && !playMap) $('online-status').textContent = 'That map was not found in this browser. Save it in the map builder first.';
 if (playMap) {
-  $('online-status').textContent = `Playing your map: ${playMap.name}`;
+  $('online-status').textContent = `Playing your map: ${playMap.name}. A room you create uses this map${playMap.open ? ' and the mode above' : ''}, without its signs.`;
   const arenaEl = $<HTMLSelectElement>('opt-arena');
   arenaEl.selectedOptions[0]!.textContent = `Your map: ${playMap.name}`;
   arenaEl.disabled = true;

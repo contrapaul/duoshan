@@ -367,7 +367,7 @@ Identical to Classic, except that the camera is locked to first person. It gets 
 
 ### 5.3 Ultimate (free-for-all)
 
-**Decided (owner, 2026-12-16):** brawl, then last stand. Built for offline practice on open maps; not online yet.
+**Decided (owner, 2026-12-16):** brawl, then last stand. Plays on open maps, in practice and online.
 
 - **Phase 1, Brawl (first 8:00):** free-for-all for up to 8 players with no centerline. Knocked-out players respawn after **6 s** at the spawn point furthest from everyone else. Any spawn on the map counts, whoever it is for. A map with fewer spawns than players also uses a ring of points around its edge.
 - **Phase 2, Last Stand (final 2:00):** respawns turn off. Players already waiting when it starts still return. The last player standing earns **+500** and the match ends.
@@ -392,9 +392,11 @@ Identical to Classic, except that the camera is locked to first person. It gets 
 
 Maps from the map builder: an open map plays Teams (Classic rules with no line), Ultimate, or Capture the Flag if it has both flags. A court map plays Classic.
 
+**Online (2026-12-16):** a room plays the map and mode its creator had open when they pressed Create Room, else Classic in Classic Gym. The room keeps its map, so it lasts between matches. Signs are left out, so rooms never pass players' pictures around. Rooms are still 2v2 (4 players) while multiplayer is tested.
+
 ### 5.6 Capture the Flag
 
-**Decided (owner, 2026-12-16).** Built for offline practice on open maps with a Blue and a Red flag; not online yet.
+**Decided (owner, 2026-12-16).** Plays on open maps with a Blue and a Red flag, in practice and online.
 
 - **Taking:** touch the enemy flag at its stand, or where it was dropped.
 - **Carrying:** the flag takes both hands. You drop your ball, and cannot pick up, throw, catch or block. You can still sprint, dash, jump, slide and dive.

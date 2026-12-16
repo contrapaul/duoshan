@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createGame, step } from '../sim/game';
+import { CLASSIC_GYM } from '../sim/arena';
+import { createGame, flagHome, step } from '../sim/game';
 import { NO_INPUT } from '../sim/types';
 import { applySnapshot, decodeSnapshot, encodeSnapshot } from './snapshot';
 
@@ -134,5 +135,21 @@ describe('snapshot codec', () => {
     applySnapshot(client, decodeSnapshot(encodeSnapshot(server)));
     expect(client.target).toBeNull();
     expect(client.players[1]!.pos.z).toBeCloseTo(5, 2);
+  });
+
+  it('carries flags, the last stand and scores past 255', () => {
+    const arena = { ...CLASSIC_GYM, open: true, flags: [{ team: 0 as const, x: -5, z: 0 }, { team: 1 as const, x: 5, z: 0 }] };
+    const s = createGame({ seed: 1, teamSize: 2, mode: 'ctf', arena });
+    Object.assign(s.flags[0]!, { carrier: 3, pos: { x: 1.25, y: 0.9, z: -2.5 } });
+    s.flags[1]!.dropT = 0.001; // about to go home is still not home
+    s.players[2]!.score = 1850;
+    s.lastStand = true;
+    const local = createGame({ seed: 1, teamSize: 2, mode: 'ctf', arena });
+    applySnapshot(local, decodeSnapshot(encodeSnapshot(s, [{ id: 3, seq: 9 }])));
+    expect(local.flags[0]).toEqual(s.flags[0]);
+    expect(flagHome(local.flags[1]!)).toBe(false);
+    expect(local.players[2]!.score).toBe(1850);
+    expect([local.lastStand, local.suddenDeath]).toEqual([true, false]);
+    expect(decodeSnapshot(encodeSnapshot(s, [{ id: 3, seq: 9 }])).acks).toEqual([{ id: 3, seq: 9 }]);
   });
 });

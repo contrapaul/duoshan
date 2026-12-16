@@ -5,9 +5,12 @@
  * messages for join/leave/events. Pure: runs in the browser, in the Durable
  * Objects, and headless in tests.
  */
-import { BOT_NAMES } from '../sim/game';
+import type { ArenaDef } from '../sim/arena';
+import { CLASSIC_GYM } from '../sim/arena';
+import { BOT_NAMES, modesFor } from '../sim/game';
+import { toArena, validateMap } from '../sim/map';
 import { nextInt, type Rng } from '../sim/rng';
-import type { PlayerInput } from '../sim/types';
+import type { Mode, PlayerInput } from '../sim/types';
 import type { SimEvent } from '../sim/types';
 
 // ---------------------------------------------------------------------------
@@ -118,6 +121,28 @@ export function decodeInput(buf: ArrayBuffer | Uint8Array): { seq: number; input
 // ---------------------------------------------------------------------------
 // JSON control messages.
 
+/** What a room plays. No `arena`: Classic Gym. */
+export interface RoomSetup { mode: Mode; arena?: ArenaDef }
+
+/** Largest create-room request, in characters. A map at every limit is about half this. */
+export const MAX_ROOM_REQUEST = 200_000;
+
+/**
+ * Check an untrusted create-room request. Signs and pictures are dropped: the
+ * referee does not need them, and a room must not pass strangers' pictures around.
+ */
+export function roomSetup(req: { mode?: unknown; map?: unknown }): { ok: true; setup: RoomSetup } | { ok: false; error: string } {
+  let arena: ArenaDef | undefined;
+  if (req.map !== undefined) {
+    const r = validateMap(req.map);
+    if (!r.ok) return { ok: false, error: `bad map: ${r.errors[0]}` };
+    arena = toArena(r.map);
+  }
+  const mode = (req.mode ?? 'classic') as Mode;
+  if (!modesFor(arena ?? CLASSIC_GYM).includes(mode)) return { ok: false, error: 'this map cannot play that mode' };
+  return { ok: true, setup: arena ? { mode, arena } : { mode } };
+}
+
 export type RoomPlayer = { id: number; name: string; team: 0 | 1; bot: boolean };
 
 export type RoomClientMsg =
@@ -128,7 +153,7 @@ export type RoomClientMsg =
 
 export type RoomServerMsg =
   /** Sent after hello: the client now controls `playerId`. */
-  { t: 'welcome'; code: string; playerId: number; seed: number; teamSize: number; players: RoomPlayer[] }
+  { t: 'welcome'; code: string; playerId: number; seed: number; teamSize: number; players: RoomPlayer[]; mode: Mode; arena?: ArenaDef }
   | { t: 'joined'; player: RoomPlayer }
   | { t: 'left'; playerId: number }
   /** Sim events since the last message (knockouts, throws, round changes, …). */

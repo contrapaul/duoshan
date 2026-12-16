@@ -2,7 +2,7 @@
  * Binary snapshot codec (PROJECT_PLAN.md §13.5): quantised to 1 cm positions,
  * 16-bit angles and small fixed-point fields for the HUD (stamina, charge,
  * timers, stats). Full snapshots for now; delta compression comes in Phase 2.
- * At 8v8 with 8 balls a snapshot is ~740 bytes, ~22 KB/s at 30 Hz.
+ * At 8v8 with 8 balls a snapshot is ~680 bytes, ~20 KB/s at 30 Hz.
  *
  * Little-endian is pinned explicitly at every multi-byte operation: some
  * runtimes (e.g. certain Node 24 builds) default DataView to big-endian, and
@@ -51,13 +51,17 @@ export interface Snapshot {
   round: number; phaseT: number; slowT: number; timeScale: number;
   matchClock: number; roundT: number; backLine: number; suddenDeath: boolean;
   target: { x: number; y: number; z: number; t: number } | null;
+  /** Free-for-all: respawns are off. */
+  lastStand: boolean;
+  /** Capture the Flag: Blue's flag, then Red's. Empty in other modes. */
+  flags: { x: number; y: number; z: number; carrier: number; dropT: number }[];
   /** Per human: the newest input sequence number the referee had applied by this tick. */
   acks: { id: number; seq: number }[];
 }
 
 export function encodeSnapshot(s: GameState, acks: readonly { id: number; seq: number }[] = []): ArrayBuffer {
   const target = s.target;
-  const size = 1 + 4 + 1 + 2 + 2 + 7 + 7 + (target ? 7 : 0) + s.players.length * 33 + s.balls.length * 14 + 1 + acks.length * 5;
+  const size = 1 + 4 + 1 + 2 + 2 + 7 + 7 + (target ? 7 : 0) + s.players.length * 34 + s.balls.length * 14 + 1 + s.flags.length * 9 + 1 + acks.length * 5;
   const buf = new ArrayBuffer(size);
   const v = new DataView(buf);
   let o = 0;
@@ -75,7 +79,7 @@ export function encodeSnapshot(s: GameState, acks: readonly { id: number; seq: n
   v.setUint16(o, u16(s.matchClock * 10), true); o += 2;
   v.setUint16(o, u16(s.roundT * 10), true); o += 2;
   v.setUint16(o, u16(s.backLine * 100), true); o += 2;
-  v.setUint8(o++, s.suddenDeath ? 1 : 0);
+  v.setUint8(o++, (s.suddenDeath ? 1 : 0) | (s.lastStand ? 2 : 0));
   v.setUint8(o++, target ? 1 : 0);
   if (target) {
     v.setInt16(o, cm(target.pos.x), true); o += 2;
@@ -103,7 +107,8 @@ export function encodeSnapshot(s: GameState, acks: readonly { id: number; seq: n
     v.setUint16(o, u16(p.reviveT * 100), true); o += 2;
     v.setUint8(o++, u8(p.outOrder));
     v.setUint16(o, u16(p.coins), true); o += 2;
-    v.setUint8(o++, u8(p.kos)); v.setUint8(o++, u8(p.catches)); v.setUint8(o++, u8(p.blocks)); v.setUint8(o++, u8(p.score));
+    v.setUint8(o++, u8(p.kos)); v.setUint8(o++, u8(p.catches)); v.setUint8(o++, u8(p.blocks));
+    v.setUint16(o, u16(p.score), true); o += 2;
   }
   for (const b of s.balls) {
     v.setUint8(o++, b.id);
@@ -115,6 +120,15 @@ export function encodeSnapshot(s: GameState, acks: readonly { id: number; seq: n
     v.setInt16(o, cm(b.vel.x), true); o += 2;
     v.setInt16(o, cm(b.vel.y), true); o += 2;
     v.setInt16(o, cm(b.vel.z), true); o += 2;
+  }
+  // Flags (§5.6): where each is, who has it, and seconds until a dropped one goes home.
+  v.setUint8(o++, s.flags.length);
+  for (const f of s.flags) {
+    v.setInt8(o++, f.carrier);
+    v.setUint16(o, f.dropT > 0 ? Math.max(1, u16(f.dropT * 100)) : 0, true); o += 2;
+    v.setInt16(o, cm(f.pos.x), true); o += 2;
+    v.setInt16(o, cm(f.pos.y), true); o += 2;
+    v.setInt16(o, cm(f.pos.z), true); o += 2;
   }
   // Input acks for client-side prediction (u8 player id, u32 seq).
   v.setUint8(o++, acks.length);
@@ -140,7 +154,9 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot {
   const matchClock = v.getUint16(o, true) / 10; o += 2;
   const roundT = v.getUint16(o, true) / 10; o += 2;
   const backLine = v.getUint16(o, true) / 100; o += 2;
-  const suddenDeath = v.getUint8(o++) === 1;
+  const closing = v.getUint8(o++);
+  const suddenDeath = !!(closing & 1);
+  const lastStand = !!(closing & 2);
   const hasTarget = v.getUint8(o++) === 1;
   const target = hasTarget
     ? { x: v.getInt16(o, true) / 100, y: v.getInt16(o + 2, true) / 100, z: v.getInt16(o + 4, true) / 100, t: v.getUint8(o + 6) }
@@ -170,7 +186,7 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot {
     const kos = v.getUint8(o++);
     const catches = v.getUint8(o++);
     const blocks = v.getUint8(o++);
-    const scoreP = v.getUint8(o++);
+    const scoreP = v.getUint16(o, true); o += 2;
     players.push({ id, x, y, z, yaw, pitch, life: LIVES[f & 3]!, crouching: !!(f & 4), sprinting: !!(f & 8), sliding: !!(f & 16), held, action, vx, vy, vz, stamina, actionT, tripT: diving ? 0 : bodyT, diveT: diving ? Math.max(0.001, bodyT) : 0, reviveT, outOrder, coins, kos, catches, blocks, score: scoreP, onGround: !!(f & 32) });
   }
   const balls: BallSnap[] = [];
@@ -185,6 +201,16 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot {
     const vz = v.getInt16(o, true) / 100; o += 2;
     balls.push({ id, x, y, z, vx, vy, vz, state: BALL_STATES[f & 15]!, type: BALL_TYPES[f >> 4]! });
   }
+  const flags: Snapshot['flags'] = [];
+  const nf = v.getUint8(o++);
+  for (let i = 0; i < nf; i++) {
+    const carrier = v.getInt8(o++);
+    const dropT = v.getUint16(o, true) / 100; o += 2;
+    const x = v.getInt16(o, true) / 100; o += 2;
+    const y = v.getInt16(o, true) / 100; o += 2;
+    const z = v.getInt16(o, true) / 100; o += 2;
+    flags.push({ x, y, z, carrier, dropT });
+  }
   const acks: { id: number; seq: number }[] = [];
   const na = o < v.byteLength ? v.getUint8(o++) : 0;
   for (let i = 0; i < na; i++) {
@@ -192,7 +218,7 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot {
     acks.push({ id, seq: v.getUint32(o, true) });
     o += 4;
   }
-  return { tick, phase, score, players, balls, round, phaseT, slowT, timeScale, matchClock, roundT, backLine, suddenDeath, target, acks };
+  return { tick, phase, score, players, balls, round, phaseT, slowT, timeScale, matchClock, roundT, backLine, suddenDeath, lastStand, flags, target, acks };
 }
 
 /** Rebuild an Action from the wire fields; sim-only extras use local context. */
@@ -220,6 +246,11 @@ export function applySnapshot(s: GameState, d: Snapshot): void {
   s.roundT = d.roundT;
   s.backLine = d.backLine;
   s.suddenDeath = d.suddenDeath;
+  s.lastStand = d.lastStand;
+  d.flags.forEach((fs, i) => {
+    const f = s.flags[i];
+    if (f) { f.pos = { x: fs.x, y: fs.y, z: fs.z }; f.carrier = fs.carrier; f.dropT = fs.dropT; }
+  });
   s.target = d.target ? { pos: { x: d.target.x, y: d.target.y, z: d.target.z }, vz: 0, t: d.target.t } : null;
   for (const ps of d.players) {
     const p = s.players[ps.id];

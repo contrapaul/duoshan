@@ -26,7 +26,8 @@ arenas. See PROJECT_PLAN.md §15.2 for the plan. The Help button lists the keys.
 
 A court plays Classic. An open map plays as two teams, as Ultimate (free-for-all,
 §5.3), or as Capture the Flag (§5.6) once it has both flags. Ultimate uses every
-spawn on the map, so give it at least 8. Maps play in practice, not online.
+spawn on the map, so give it at least 8. Maps play in practice and online: press Play, pick
+a mode, then Create Room. Signs are not shown online.
 
 ## Files
 

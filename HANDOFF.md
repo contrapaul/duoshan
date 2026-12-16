@@ -2,6 +2,17 @@
 
 *Status as of 2026-10-21 (Phase 0 and 1 complete; Phase 2 next). Read this first, then `PROJECT_PLAN.md` (the source of truth for design and architecture) and `CLAUDE.md` (coding guidelines).*
 
+## 2026-12-16 (night): the new modes and builder maps play online
+
+- **Asked:** make Ultimate and Capture the Flag playable online.
+- **How:** Create Room sends the open map and the picked mode. `roomSetup` (`src/net/protocol.ts`) checks them, the `GameRoom` object stores them in its own storage (no change to the directory's tables), and `welcome` hands `mode` and `arena` to everyone who joins.
+- **Snapshot format changed:** flags, last stand, and player score in two bytes (it stopped at 255, in Classic too). Deploy page and Worker together, and reload open tabs.
+- **Chosen here:** signs and pictures do not go online (size, and strangers' pictures). Requests over 200,000 characters are refused.
+- **Also:** PLAY AGAIN now shows after an online match and joins the next one, which the referee was already starting.
+- **Checked:** 245 tests. Local Worker: room-check, and net-check in `classic`, `ffa` and `ctf` (its player took the flag and scored; p90 fix under 1 cm). Two browsers made and joined a room in both modes. A 400-box map costs about 0.1 ms per tick on a Mac.
+- **Not checked:** two people on two machines; a full online match to its real end (the end message was injected); the live site.
+- **Open:** taking over a bot's place in Ultimate also takes its score. Joining during the last stand can mean waiting for the next match. Stored maps are never deleted.
+
 ## 2026-12-16 (later): Ultimate (free-for-all) and Capture the Flag
 
 - **Asked:** rules for two modes on open arenas, offline practice first. Classic must play exactly as before.
@@ -14,7 +25,7 @@
 - **Also:** with no bleachers on the map, the camera follows someone still in once you are out. The clock no longer says OVERTIME on open arenas, where nothing shrinks.
 - **Checked:** 240 tests. Full bot matches on 2 arenas, plus one opened up, give identical events and positions before and after (6 matches of 700 s). 48 bot matches of the new modes on 4 layouts all ended. Blue and Red won 204 and 196 of 400 Capture the Flag matches. In a browser: built a map, picked each mode, carried the flag with key and mouse events, saw both end screens.
 - **Not checked:** played by a person at full speed (the browser pane was hidden, so frames were stepped by script); flags on platforms with bots; sounds by ear.
-- **Not built:** online play of these modes. `src/net/snapshot.ts` does not carry `mode`, `flags` or `lastStand`, and rooms always use Classic Gym.
+- **Not built here:** online play of these modes (done in the entry above).
 
 ## 2026-12-16: map builder starts on bare ground; arenas without a centre line
 

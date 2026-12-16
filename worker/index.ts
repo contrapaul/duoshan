@@ -8,6 +8,7 @@
  * - `/r/CODE`            share link: serves the app, which prefills the join code.
  * - everything else is served from the static assets.
  */
+import { MAX_ROOM_REQUEST, roomSetup } from '../src/net/protocol';
 import { PROBE_HINTS, type ProbeHint } from '../src/net/probe';
 
 export { GameRoom } from './GameRoom';
@@ -31,6 +32,12 @@ function locationHint(cf: Request['cf']): DurableObjectLocationHint | undefined 
   }
 }
 
+/** A room's referee, placed near whoever reaches it first. */
+function roomStub(env: Env, code: string, cf: Request['cf']): DurableObjectStub {
+  const hint = locationHint(cf);
+  return env.GAMEROOM.get(env.GAMEROOM.idFromName(`room-${code}`), hint ? { locationHint: hint } : undefined);
+}
+
 const ROOM_CODE = /^[A-HJ-NP-Z2-9]{5}$/;
 
 export default {
@@ -46,7 +53,12 @@ export default {
     }
 
     if (url.pathname === '/api/rooms' && request.method === 'POST') {
-      const body = await request.json().catch(() => ({})) as { teamSize?: number };
+      const text = await request.text();
+      if (text.length > MAX_ROOM_REQUEST) return Response.json({ error: 'that map is too big' }, { status: 413 });
+      let body: { teamSize?: number; mode?: unknown; map?: unknown } = {};
+      try { body = (JSON.parse(text) ?? {}) as typeof body; } catch { /* no settings: the defaults */ }
+      const checked = roomSetup(body);
+      if (!checked.ok) return Response.json({ error: checked.error }, { status: 400 });
       const dir = env.DIRECTORY.get(env.DIRECTORY.idFromName('directory'));
       const res = await dir.fetch(new Request('https://internal/create', {
         method: 'POST',
@@ -54,6 +66,11 @@ export default {
       }));
       const data = await res.json() as { code?: string; teamSize?: number; error?: string };
       if (!res.ok || !data.code) return Response.json(data, { status: res.status || 502 });
+      if (checked.setup.arena) {
+        const saved = await roomStub(env, data.code, request.cf as Request['cf'])
+          .fetch(new Request('https://internal/setup', { method: 'POST', body: JSON.stringify(checked.setup) }));
+        if (!saved.ok) return Response.json({ error: 'could not save the map' }, { status: 502 });
+      }
       const shareUrl = `${url.origin}/r/${data.code}`;
       return Response.json({ code: data.code, teamSize: data.teamSize, url: shareUrl }, { status: 201 });
     }
@@ -72,10 +89,7 @@ export default {
       if (!info) return new Response('No such room', { status: 404 });
       const headers = new Headers(request.headers);
       headers.set('x-team-size', String(info.team_size));
-      const id = env.GAMEROOM.idFromName(`room-${code}`);
-      const hint = locationHint(request.cf as Request['cf']);
-      const stub = hint ? env.GAMEROOM.get(id, { locationHint: hint }) : env.GAMEROOM.get(id);
-      return stub.fetch(new Request(request.url, { headers }));
+      return roomStub(env, code, request.cf as Request['cf']).fetch(new Request(request.url, { headers }));
     }
 
     if (url.pathname === '/rt/probe') {
