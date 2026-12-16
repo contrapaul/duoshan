@@ -5,7 +5,7 @@
  * a Durable Object, locally for practice, and headless in tests. Rules follow
  * PROJECT_PLAN.md §4–§5 (Classic).
  */
-import { CLASSIC_GYM, centerlineX, type ArenaDef, type Box } from './arena';
+import { CLASSIC_GYM, centerlineX, type ArenaDef, type Box, type SpawnPoint } from './arena';
 import {
   add, angleBetween, clamp, closestOnSegment, copy, dist, distXZ, dot, lenXZ, lerp, len, norm, reflect,
   rightDir, scale, sub, v3, viewDir, type Vec3,
@@ -55,13 +55,13 @@ export function createGame(opts: GameOptions): GameState {
       bot: !humans.has(i),
       pos: v3(), vel: v3(), yaw: 0, pitch: 0,
       onGround: true, crouching: false, sprinting: false,
-      slideT: 0, slideCooldown: 0,
+      slideT: 0, slideCooldown: 0, diveT: 0, diveCooldown: 0,
       stamina: PLAYER.staminaMax, staminaIdle: 0,
       life: 'active', tripT: 0, tripImmuneT: 0, outOrder: 0, reviveT: 0, protectT: 0,
       held: -1,
       action: { kind: 'none' }, catchCooldown: 0, dashCooldown: 0,
       forceT: 0, forceDur: 0, forceVel: v3(),
-      prevPrimary: false, prevUse: false, useShield: false, prevJump: false,
+      prevPrimary: false, prevUse: false, useShield: false, prevJump: false, prevDodge: false,
       kos: 0, catches: 0, blocks: 0, coins: 0, score: 0,
     });
   }
@@ -72,12 +72,27 @@ export function createGame(opts: GameOptions): GameState {
     outCounter: 0, firstKoThisRound: false, events: [], ballTypes,
     dt: DT, timeScale: opts.fullSlow ? SLOWMO.scale : 1, slowT: 0, fullSlow: !!opts.fullSlow,
     targetTimer: SLOWMO.targetEvery, target: null,
+    matchClock: RULES.matchSeconds, roundT: 0, backLine: arena.court.halfLength, suddenDeath: false,
   };
   resetRound(state);
   return state;
 }
 
+/** The map's own spawn point for this player, if the map sets any for its team. */
+function mapSpawn(state: GameState, p: Player): SpawnPoint | undefined {
+  const own = (state.arena.spawns ?? []).filter((s) => s.team === p.team);
+  if (own.length === 0) return undefined;
+  const idx = state.players.filter((q) => q.team === p.team).indexOf(p);
+  return own[idx % own.length];
+}
+
+function spawnYaw(state: GameState, p: Player): number {
+  return mapSpawn(state, p)?.yaw ?? (p.team === 0 ? 0 : Math.PI);
+}
+
 function spawnPoint(state: GameState, p: Player): Vec3 {
+  const s = mapSpawn(state, p);
+  if (s) return v3(s.x, 0, s.z);
   const teamPlayers = state.players.filter((q) => q.team === p.team);
   const idx = teamPlayers.indexOf(p);
   const n = teamPlayers.length;
@@ -91,12 +106,12 @@ export function resetRound(state: GameState): void {
   for (const p of state.players) {
     p.pos = spawnPoint(state, p);
     p.vel = v3();
-    p.yaw = p.team === 0 ? 0 : Math.PI;
+    p.yaw = spawnYaw(state, p);
     p.pitch = 0;
     p.life = 'active';
     p.tripT = 0; p.tripImmuneT = 0; p.reviveT = 0; p.protectT = 0; p.outOrder = 0;
     p.held = -1; p.action = { kind: 'none' };
-    p.slideT = 0; p.slideCooldown = 0; p.stamina = PLAYER.staminaMax;
+    p.slideT = 0; p.slideCooldown = 0; p.diveT = 0; p.diveCooldown = 0; p.stamina = PLAYER.staminaMax;
     p.dashCooldown = 0; p.forceT = 0;
     p.crouching = false; p.sprinting = false; p.onGround = true;
   }
@@ -108,6 +123,8 @@ export function resetRound(state: GameState): void {
     vel: v3(), state: 'rest', holder: -1, thrower: -1, throwerTeam: -1, hits: [], deflectedBy: -1, flags: [], near: [], dodged: [], bounces: 0, hist: [],
   }));
   state.firstKoThisRound = false;
+  state.roundT = 0;
+  state.backLine = state.arena.court.halfLength;
   state.outCounter = 0;
 }
 
@@ -120,10 +137,10 @@ function ballSpawn(arena: ArenaDef, r: number, z: number): Vec3 {
 // Geometry helpers (also used by bots and the renderer)
 
 export const playerHeight = (p: Player): number =>
-  p.life === 'tripped' ? 0.5 : p.crouching || p.slideT > 0 ? PLAYER.crouchHeight : PLAYER.height;
+  p.life === 'tripped' ? 0.5 : p.diveT > 0 ? PLAYER.diveHeight : p.crouching || p.slideT > 0 ? PLAYER.crouchHeight : PLAYER.height;
 
 export function eyePos(p: Player): Vec3 {
-  const h = p.crouching || p.slideT > 0 ? PLAYER.eyeCrouch : PLAYER.eyeStand;
+  const h = p.crouching || p.slideT > 0 || p.diveT > 0 ? PLAYER.eyeCrouch : PLAYER.eyeStand;
   return v3(p.pos.x, p.pos.y + h, p.pos.z);
 }
 
@@ -169,12 +186,29 @@ export function step(state: GameState, inputs: readonly PlayerInput[]): SimEvent
   updateTimeScale(state);
   state.time += state.dt;
 
+  // §5.1 match clock: real time, never below 0. Slow motion must not stretch it.
+  if (state.phase === 'countdown' || state.phase === 'play' || state.phase === 'round_end') {
+    state.matchClock = Math.max(0, state.matchClock - DT);
+    if (state.matchClock <= 0 && !state.suddenDeath) {
+      if (state.score[0] !== state.score[1]) {
+        const winner = (state.score[0] > state.score[1] ? 0 : 1) as Team;
+        state.phase = 'match_end';
+        state.phaseT = RULES.roundEndPause;
+        state.events.push({ t: 'match_end', winner, reason: 'time' });
+      } else {
+        state.suddenDeath = true;
+      }
+    }
+  }
+
   if (state.phase === 'round_end' || state.phase === 'match_end') {
     state.phaseT -= DT;
     if (state.phaseT <= 0) {
       if (state.phase === 'match_end') {
         state.score = [0, 0];
         for (const p of state.players) { p.score = 0; p.kos = 0; p.catches = 0; p.blocks = 0; }
+        state.matchClock = RULES.matchSeconds;
+        state.suddenDeath = false;
       }
       state.round = state.phase === 'match_end' ? 1 : state.round + 1;
       resetRound(state);
@@ -186,6 +220,17 @@ export function step(state: GameState, inputs: readonly PlayerInput[]): SimEvent
     if (state.phaseT <= 0) {
       state.phase = 'play';
       state.events.push({ t: 'round_start', round: state.round });
+    }
+  }
+
+  if (state.phase === 'play') {
+    // §5.1 overtime: round game time shrinks the back line from overtimeStart.
+    state.roundT += state.dt;
+    const half = state.arena.court.halfLength;
+    if (state.roundT >= RULES.overtimeStart) {
+      state.backLine = Math.max(RULES.overtimeMinBackLine, half - RULES.overtimeShrinkRate * (state.roundT - RULES.overtimeStart));
+    } else {
+      state.backLine = half;
     }
   }
 
@@ -203,11 +248,13 @@ export function step(state: GameState, inputs: readonly PlayerInput[]): SimEvent
       p.prevPrimary = input.primary;
       p.prevUse = input.use;
       p.prevJump = input.jump;
+      p.prevDodge = input.dodge;
     }
   }
   if (playing) {
     collidePlayers(state);
     checkCenterline(state);
+    if (state.phase === 'play' && state.backLine < state.arena.court.halfLength) clampToBackLine(state);
   }
   updateBalls(state);
   if (state.phase === 'play') {
@@ -256,6 +303,34 @@ function updateTarget(state: GameState): void {
   }
 }
 
+/**
+ * One tick of the local player's own movement and actions (charge, block,
+ * pickup, catch), for client-side prediction in online play. Same code path
+ * as `step` for that player, without player-to-player collisions or ball
+ * flight. Actions run against a scratch copy of the balls and the random
+ * stream: a predicted pickup or throw changes only `p`, never the shared
+ * state, because the referee owns the balls. Events are discarded.
+ */
+export function stepOwnPlayer(state: GameState, p: Player, input: PlayerInput): void {
+  const n = state.events.length;
+  applyLook(p, input);
+  if (p.life === 'out') return;
+  if (state.phase === 'play' || state.phase === 'round_end') movePlayer(state, p, input);
+  if (state.phase === 'play' && p.life === 'active') {
+    const { balls, rng } = state;
+    state.balls = balls.map((b) => ({ ...b, pos: copy(b.pos), vel: copy(b.vel) }));
+    state.rng = { ...rng };
+    updateActions(state, p, input);
+    state.balls = balls;
+    state.rng = rng;
+  }
+  p.prevPrimary = input.primary;
+  p.prevUse = input.use;
+  p.prevJump = input.jump;
+  p.prevDodge = input.dodge;
+  state.events.length = n;
+}
+
 function applyLook(p: Player, input: PlayerInput): void {
   p.yaw = input.yaw;
   p.pitch = clamp(input.pitch, -1.45, 1.45);
@@ -268,9 +343,15 @@ function movePlayer(state: GameState, p: Player, input: PlayerInput | undefined)
   const DT = state.dt;
   p.slideCooldown = Math.max(0, p.slideCooldown - DT);
   p.dashCooldown = Math.max(0, p.dashCooldown - DT);
+  p.diveCooldown = Math.max(0, p.diveCooldown - DT);
   p.protectT = Math.max(0, p.protectT - DT);
   p.tripImmuneT = Math.max(0, p.tripImmuneT - DT);
   const horizSpeed = lenXZ(p.vel);
+  // Not from block stance: the shield's cost is mobility (§4.3.3).
+  if (input?.dodge && !p.prevDodge && p.action.kind !== 'block' && state.phase === 'play' && p.life === 'active' && p.onGround &&
+      p.diveT <= 0 && p.slideT <= 0 && p.forceT <= 0 && p.diveCooldown <= 0 && p.stamina >= PLAYER.diveStaminaCost) {
+    startDive(state, p, input);
+  }
   const blocking = p.action.kind === 'block';
 
   if (p.life === 'tripped') {
@@ -286,6 +367,14 @@ function movePlayer(state: GameState, p: Player, input: PlayerInput | undefined)
       p.tripImmuneT = PLAYER.tripImmunity;
       state.events.push({ t: 'getup', player: p.id });
     }
+  } else if (p.diveT > 0) {
+    // Committed: no steering. Full speed in flight, slowing through the roll.
+    p.diveT = Math.max(0, p.diveT - DT);
+    const roll = clamp((1 - p.diveT / PLAYER.diveTime - PLAYER.diveFlight) / (1 - PLAYER.diveFlight), 0, 1);
+    const k = lerp(PLAYER.diveSpeed, PLAYER.diveExitSpeed, roll) / PLAYER.diveSpeed;
+    p.vel.x = p.forceVel.x * k;
+    p.vel.z = p.forceVel.z * k;
+    if (p.diveT <= 0) p.diveCooldown = PLAYER.diveCooldown;
   } else if (p.forceT > 0) {
     // Dash or shove: forced velocity that eases out.
     p.forceT -= DT;
@@ -317,14 +406,15 @@ function movePlayer(state: GameState, p: Player, input: PlayerInput | undefined)
       p.sprinting = false;
     } else {
       p.sprinting = input.sprint && input.moveZ > 0.1 && p.stamina > 0 && !wantCrouch && !blocking;
-      const max = blocking ? PLAYER.walkSpeed : wantCrouch ? PLAYER.crouchSpeed : p.sprinting ? PLAYER.sprintSpeed : PLAYER.runSpeed;
+      const max = blocking ? PLAYER.walkSpeed : wantCrouch ? PLAYER.crouchSpeed : p.sprinting
+        ? clamp(horizSpeed + PLAYER.sprintAccel * DT, PLAYER.runSpeed, PLAYER.sprintSpeed) : PLAYER.runSpeed;
       const f = viewDir(p.yaw, 0);
       const r = rightDir(p.yaw);
       let wx = f.x * input.moveZ + r.x * input.moveX;
       let wz = f.z * input.moveZ + r.z * input.moveX;
       const wl = Math.hypot(wx, wz);
       if (wl > 1) { wx /= wl; wz /= wl; }
-      const accel = PLAYER.groundAccel * (p.onGround ? 1 : PLAYER.airControl) * DT;
+      const accel = (wl > 0.1 ? PLAYER.groundAccel : PLAYER.groundDecel) * (p.onGround ? 1 : PLAYER.airControl) * DT;
       const dx = wx * max - p.vel.x;
       const dz = wz * max - p.vel.z;
       const dl = Math.hypot(dx, dz);
@@ -373,6 +463,24 @@ function movePlayer(state: GameState, p: Player, input: PlayerInput | undefined)
     p.onGround = true;
   }
   collidePlayerWorld(state, p, prevY);
+}
+
+/** Tumble dodge (§4.2): dive in the held direction, hands busy until you are back on your feet. A held ball stays held. */
+function startDive(state: GameState, p: Player, input: PlayerInput): void {
+  const f = viewDir(p.yaw, 0);
+  const r = rightDir(p.yaw);
+  const still = Math.hypot(input.moveX, input.moveZ) < 0.1;
+  const mz = still ? 1 : input.moveZ;
+  const d = norm(v3(f.x * mz + r.x * input.moveX, 0, f.z * mz + r.z * input.moveX));
+  p.forceVel = scale(d, PLAYER.diveSpeed);
+  p.diveT = PLAYER.diveTime;
+  p.stamina -= PLAYER.diveStaminaCost;
+  p.staminaIdle = 0;
+  p.sprinting = false;
+  p.crouching = false;
+  if (p.action.kind === 'catch') p.catchCooldown = HANDLING.catchCooldown;
+  p.action = { kind: 'none' };
+  state.events.push({ t: 'dive', player: p.id });
 }
 
 function collidePlayerWorld(state: GameState, p: Player, prevY: number): void {
@@ -446,7 +554,7 @@ function collidePlayers(state: GameState): void {
       if (closing >= PLAYER.tripSpeedThreshold) {
         for (const [p, s] of [[a, -1], [b, 1]] as const) {
           if (p.life !== 'active') continue;
-          const stability = p.slideT > 0 ? 0.9 : !p.onGround ? 0.3 : p.sprinting ? 0.35 : p.crouching ? 0.9 : 0.7;
+          const stability = p.slideT > 0 || p.diveT > 0 ? 0.9 : !p.onGround ? 0.3 : p.sprinting ? 0.35 : p.crouching ? 0.9 : 0.7;
           if (nextFloat(state.rng) > stability) trip(state, p, 'collision', v3(nx * s * 3, 1, nz * s * 3));
         }
       }
@@ -455,6 +563,19 @@ function collidePlayers(state: GameState): void {
         a.vel.x -= nx * closing * 0.5; a.vel.z -= nz * closing * 0.5;
         b.vel.x += nx * closing * 0.5; b.vel.z += nz * closing * 0.5;
       }
+    }
+  }
+}
+
+/** §5.1: a player behind the back line is pushed back, never a knockout. */
+function clampToBackLine(state: GameState): void {
+  for (const p of state.players) {
+    if (p.life === 'out') continue;
+    if (p.team === 0) {
+      if (p.pos.x < -state.backLine) { p.pos.x = -state.backLine; if (p.vel.x < 0) p.vel.x = 0; }
+    } else if (p.pos.x > state.backLine) {
+      p.pos.x = state.backLine;
+      if (p.vel.x > 0) p.vel.x = 0;
     }
   }
 }
@@ -472,6 +593,7 @@ function checkCenterline(state: GameState): void {
 function updateActions(state: GameState, p: Player, input: PlayerInput): void {
   const DT = state.dt;
   p.catchCooldown = Math.max(0, p.catchCooldown - DT);
+  if (p.diveT > 0) return;
   const pressed = input.primary && !p.prevPrimary;
   const released = !input.primary && p.prevPrimary;
   // E picks up or catches, like left click with empty hands (§4.3).
@@ -497,6 +619,11 @@ function updateActions(state: GameState, p: Player, input: PlayerInput): void {
     p.action = { kind: 'aim', t: 0, released: false };
   }
   if (released && p.action.kind === 'aim') p.action.released = true;
+  // Hands free and walking over a ball: scoop it up.
+  if (p.action.kind === 'none' && p.held < 0 && p.onGround) {
+    const ball = ballUnderfoot(state, p);
+    if (ball) p.action = { kind: 'pickup', t: 0, ballId: ball.id };
+  }
 
   const a = p.action;
   switch (a.kind) {
@@ -544,6 +671,18 @@ function updateActions(state: GameState, p: Player, input: PlayerInput): void {
       break;
   }
 
+}
+
+/** The nearest loose ball at the player's feet, whichever way they face. */
+export function ballUnderfoot(state: GameState, p: Player): Ball | undefined {
+  let best: Ball | undefined;
+  let bestD = HANDLING.walkPickupRange;
+  for (const b of state.balls) {
+    if ((b.state !== 'rest' && b.state !== 'dead') || Math.abs(b.pos.y - p.pos.y) > 0.5) continue;
+    const d = distXZ(b.pos, p.pos);
+    if (d < bestD) { bestD = d; best = b; }
+  }
+  return best;
 }
 
 export function findPickup(state: GameState, p: Player): Ball | undefined {
@@ -609,6 +748,7 @@ function trip(state: GameState, p: Player, cause: 'wall' | 'collision' | 'heavy'
   p.life = 'tripped';
   p.tripT = PLAYER.tripTime + PLAYER.getUpTime;
   p.slideT = 0;
+  p.diveT = 0;
   p.action = { kind: 'none' };
   if (p.held >= 0) dropBall(p, state.balls[p.held]!);
   state.events.push({ t: 'trip', player: p.id, cause, impulse, seed: nextInt(state.rng, 1 << 30) });
@@ -616,7 +756,7 @@ function trip(state: GameState, p: Player, cause: 'wall' | 'collision' | 'heavy'
 
 function knockOut(
   state: GameState, p: Player, byId: number, ballId: number,
-  cause: Extract<SimEvent, { t: 'ko' }>['cause'], point: Vec3, impulse: Vec3, extra: string[] = [],
+  cause: Extract<SimEvent, { t: 'ko' }>['cause'], point: Vec3, impulse: Vec3, extra: string[] = [], ballVel?: Vec3,
 ): void {
   if (p.life === 'out') return;
   if (p.held >= 0) dropBall(p, state.balls[p.held]!);
@@ -625,6 +765,7 @@ function knockOut(
   p.reviveT = 0;
   p.action = { kind: 'none' };
   p.slideT = 0;
+  p.diveT = 0;
   const special: string[] = [];
   const by = byId >= 0 ? state.players[byId] : undefined;
   if (by && by.team !== p.team) {
@@ -643,7 +784,15 @@ function knockOut(
   }
   special.push(...extra);
   state.firstKoThisRound = true;
-  state.events.push({ t: 'ko', player: p.id, by: byId, ball: ballId, cause, point, impulse, seed: nextInt(state.rng, 1 << 30), special });
+  const ev: SimEvent = { t: 'ko', player: p.id, by: byId, ball: ballId, cause, point, impulse, seed: nextInt(state.rng, 1 << 30), special };
+  if (ballVel) ev.ballVel = copy(ballVel);
+  state.events.push(ev);
+  // §5.1 sudden death: the next knockout of any player ends the match.
+  if (state.suddenDeath && (state.phase === 'play' || state.phase === 'round_end')) {
+    state.phase = 'match_end';
+    state.phaseT = RULES.roundEndPause;
+    state.events.push({ t: 'match_end', winner: (1 - p.team) as Team, reason: 'sudden_death' });
+  }
 }
 
 function updateRevive(state: GameState, p: Player): void {
@@ -654,7 +803,7 @@ function updateRevive(state: GameState, p: Player): void {
     p.pos = spawnPoint(state, p);
     p.vel = v3();
     p.protectT = RULES.spawnProtection;
-    p.yaw = p.team === 0 ? 0 : Math.PI;
+    p.yaw = spawnYaw(state, p);
     state.events.push({ t: 'revive', player: p.id });
   }
 }
@@ -677,7 +826,7 @@ function checkRoundEnd(state: GameState): void {
       state.events.push({ t: 'round_end', winner, score: [state.score[0], state.score[1]] });
       if (state.score[winner] >= RULES.roundsToWin) {
         state.phase = 'match_end';
-        state.events.push({ t: 'match_end', winner });
+        state.events.push({ t: 'match_end', winner, reason: 'rounds' });
       } else {
         state.phase = 'round_end';
       }
@@ -814,7 +963,7 @@ function collideBallPlayers(state: GameState, ball: Ball): void {
       ball.hits.push(p.id);
       const impulse = scale(ball.vel, def.koImpulse * 0.15);
       const bigOof = ball.pos.y > p.pos.y + playerHeight(p) - SLOWMO.headZone;
-      knockOut(state, p, ball.thrower, ball.id, 'hit', point, impulse, bigOof ? ['big_oof'] : []);
+      knockOut(state, p, ball.thrower, ball.id, 'hit', point, impulse, bigOof ? ['big_oof'] : [], ball.vel);
       if (bigOof && nextFloat(state.rng) < SLOWMO.bigOofChance) startSlowmo(state, 'big_oof', SLOWMO.bigOofSeconds);
       // The ball stays live after a knockout and can take out a second player (§4.4 rule 3).
       ball.vel = scale(reflect(ball.vel, n), 0.35);
@@ -843,10 +992,11 @@ function collideBallPlayers(state: GameState, ball: Ball): void {
       }
     }
   }
-  // Heavy balls at rest trip players who run, sprint or slide over them.
+  // Heavy balls at rest trip players who run, sprint or slide over them, unless they are picking that ball up.
   if (ball.type === 'heavy' && (ball.state === 'rest' || (ball.state === 'dead' && len(ball.vel) < 2))) {
     for (const p of state.players) {
       if (p.life !== 'active' || !p.onGround) continue;
+      if (p.action.kind === 'pickup' && p.action.ballId === ball.id) continue;
       if (distXZ(p.pos, ball.pos) < PLAYER.radius * 0.8 + def.radius && lenXZ(p.vel) > PLAYER.runSpeed * 0.8) {
         const d = norm(v3(p.vel.x, 0, p.vel.z));
         trip(state, p, 'heavy', v3(d.x * 4, 1, d.z * 4));
@@ -905,7 +1055,7 @@ function checkCatch(state: GameState, ball: Ball): boolean {
     const toBall = sub(hit, e);
     if (!def.catchable) {
       ball.hits.push(p.id);
-      knockOut(state, p, ball.thrower, ball.id, 'heavy_catch', copy(ball.pos), scale(ball.vel, def.koImpulse * 0.15));
+      knockOut(state, p, ball.thrower, ball.id, 'heavy_catch', copy(ball.pos), scale(ball.vel, def.koImpulse * 0.15), [], ball.vel);
       return false;
     }
     const thrower = state.players[ball.thrower];

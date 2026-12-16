@@ -2,13 +2,16 @@
  * Draws a GameState: characters (posed or ragdolled), balls, camera. Holds no
  * game rules; everything it shows comes from the referee's state and events.
  */
+import { cameraFeel, newFeelState, type CamOffset } from './camfeel';
 import * as THREE from 'three';
 import { spectatorSeats, type Seat } from '../sim/arena';
 import { eyePos } from '../sim/game';
 import { lerp, rightDir, v3, viewDir } from '../sim/math';
-import { BALLS } from '../sim/tuning';
+import { BALLS, PLAYER, RULES } from '../sim/tuning';
 import type { Ball, GameState, Player, SimEvent } from '../sim/types';
-import { createCharacter, createFpArms, pose, poseFpArms, setOutline, type Character, type FpArms } from './character';
+import { applyPose, createCharacter, createFpArms, poseFpArms, setOutline, type Character, type FpArms } from './character';
+import { computePose } from '../anim/clips';
+import { THROW_ANIM_S, type AnimInput } from '../anim/pose';
 import type { Ragdoll, RagdollWorld } from './ragdoll';
 import { buildGym, createRenderer, type Quality } from './scene';
 
@@ -18,8 +21,13 @@ const TEAMMATE = 0x3a86ff;
 const TRAIL_LEN = 10;
 /** Eye height above the seat surface when sitting. */
 const SEATED_EYE = 0.95;
-/** A knocked-out ragdoll lies there this long (the kill camera watches it), then the player moves to the bleachers. */
-const KILL_CAM_SECONDS = 3;
+/** How quickly the third-person camera catches up (per second): about 25 cm behind at a run. */
+const FOLLOW_K = 20;
+const IDLE_ANIM: AnimInput = {
+  body: 'masc', dt: 0, speed: 0, forward: 1, strafe: 0, pitch: 0, crouching: false, sliding: false, sprinting: false,
+  airborne: false, dashT: -1, dashSide: 0, diveT: -1, diveDir: 0, holding: false, action: 'none', actionT: 0, windup: 0.25, sitting: false,
+};
+
 const OPPONENT = 0xff2d2d;
 
 export interface Snap {
@@ -42,13 +50,23 @@ export class GameView {
   readonly camera = new THREE.PerspectiveCamera(80, 1, 0.05, 200);
   private chars: Character[] = [];
   private ragdolls = new Map<number, { r: Ragdoll; kind: 'ko' | 'trip' }>();
+  /** Game time each player's last sidestep dash started (for the dash animation). */
+  private dashAt = new Map<number, number>();
   private ballMeshes: THREE.Mesh[] = [];
   private trails: Trail[] = [];
   private glows: THREE.Mesh[] = [];
   private fpArms: FpArms;
   private fpPhase = 0;
   /** First-person camera follows the head (§4.6): sprint lean 0..1, trip head-lock blend 0..1. */
-  private camLean = 0;
+  private baseFov = 80;
+  private feel = newFeelState();
+  /** Dives being drawn: a clock that runs between sim updates, and the world heading it started with. */
+  private dives = new Map<number, { t: number; heading: number }>();
+  /** Smoothed eye height, so crouch, slide and dive lower the camera instead of cutting to it. */
+  private eyeH = PLAYER.eyeStand;
+  /** The point the third-person camera follows: trails your head slightly, so starts, stops and dashes ease. */
+  private follow: THREE.Vector3 | undefined;
+  private feelOff: CamOffset = { y: 0, side: 0, roll: 0, pitch: 0, fov: 0 };
   private headLock = 0;
   private lastHead = new THREE.Vector3();
   private shakeT = 0;
@@ -60,6 +78,8 @@ export class GameView {
   /** Bleacher seats per team for knocked-out players (§9.4). */
   private seats: [Seat[], Seat[]];
   private local: number;
+  /** Red strips on the floor at the shrinking back lines (overtime). */
+  private backLineMeshes: [THREE.Mesh, THREE.Mesh];
 
   private constructor(canvas: HTMLCanvasElement, state: GameState, local: number, quality: Quality, rw: RagdollWorld, scene: THREE.Scene) {
     this.renderer = createRenderer(canvas, quality);
@@ -101,6 +121,22 @@ export class GameView {
     this.scene.add(this.camera);
     this.target = createTarget();
     this.scene.add(this.target);
+    const court = state.arena.court;
+    const stripGeo = new THREE.BoxGeometry(0.3, 0.08, court.halfWidth * 2);
+    const stripMat = new THREE.MeshBasicMaterial({ color: 0xff2d2d, transparent: true, opacity: 0.9 });
+    const backL = new THREE.Mesh(stripGeo, stripMat);
+    const backR = new THREE.Mesh(stripGeo, stripMat.clone());
+    backL.position.set(-court.halfLength, 0.04, 0);
+    backR.position.set(court.halfLength, 0.04, 0);
+    backL.visible = backR.visible = false;
+    this.scene.add(backL, backR);
+    this.backLineMeshes = [backL, backR];
+  }
+
+  setFov(deg: number): void {
+    this.baseFov = deg;
+    this.camera.fov = deg;
+    this.camera.updateProjectionMatrix();
   }
 
   static async create(canvas: HTMLCanvasElement, state: GameState, local: number, quality: Quality): Promise<GameView> {
@@ -129,11 +165,17 @@ export class GameView {
         const point = e.t === 'ko' ? new THREE.Vector3(e.point.x, e.point.y, e.point.z) : null;
         const imp = new THREE.Vector3(e.impulse.x, e.impulse.y, e.impulse.z);
         if (e.t === 'ko' && imp.lengthSq() > 0.01) imp.y += imp.length() * 0.6; // heavy balls flip people
-        const r = this.ragdollWorld.spawn(c, vel, point, imp, e.seed);
+        // Ball knockouts go through the exaggerated per-part hit (src/render/impact.ts).
+        const ball = e.t === 'ko' && e.ballVel ? state.balls[e.ball] : undefined;
+        const r = ball && e.t === 'ko' && e.ballVel
+          ? this.ragdollWorld.spawnHit(c, vel, { ball: ball.type, vel: e.ballVel, point: e.point }, e.seed)
+          : this.ragdollWorld.spawn(c, vel, point, imp, e.seed);
         if (e.t === 'ko' && e.player === this.local) this.killCamYaw = p.yaw;
         this.ragdolls.set(e.player, { r, kind: e.t === 'ko' ? 'ko' : 'trip' });
       }
-      if (e.t === 'throw') this.chars[e.player]!.throwAnim = 0.25;
+      if (e.t === 'throw') this.chars[e.player]!.throwAnim = THROW_ANIM_S;
+      if (e.t === 'catch') this.chars[e.player]!.anim.catchT = 0.3;
+      if (e.t === 'dash') this.dashAt.set(e.player, state.time);
       if ((e.t === 'trip' || e.t === 'ko') && e.player === this.local) this.shakeT = 0.35;
     }
   }
@@ -144,7 +186,7 @@ export class GameView {
       if (rd.kind === 'trip') {
         if (p.life === 'tripped') this.ragdollWorld.pin(rd.r, p.pos.x, p.pos.z);
         else { this.ragdollWorld.remove(rd.r); this.ragdolls.delete(id); }
-      } else if (p.life !== 'out' || rd.r.age > KILL_CAM_SECONDS) {
+      } else if (p.life !== 'out' || rd.r.age > RULES.koRagdollSeconds) {
         this.ragdollWorld.remove(rd.r);
         this.ragdolls.delete(id);
       }
@@ -153,15 +195,20 @@ export class GameView {
   }
 
   /**
-   * Online-mode predictions: render these positions instead of interpolating
-   * (the local player extrapolated by its own input; live balls by velocity).
+   * Online mode: draw at these positions instead of interpolating `prev` to
+   * `state` (yourself predicted; others and balls from the snapshot buffer).
    * Undefined entries fall back to normal interpolation.
    */
-  render(state: GameState, prev: Snap, alpha: number, dt: number, look: { yaw: number; pitch: number }, pred?: { local?: { x: number; y: number; z: number }; balls?: ({ x: number; y: number; z: number } | undefined)[] }): void {
+  render(state: GameState, prev: Snap, alpha: number, dt: number, look: { yaw: number; pitch: number }, pred?: { local?: { x: number; y: number; z: number }; players?: ({ x: number; y: number; z: number; yaw: number } | undefined)[]; balls?: ({ x: number; y: number; z: number } | undefined)[] }): void {
     const local = state.players[this.local]!;
-    for (const p of state.players) this.drawPlayer(state, p, prev.players[p.id]!, alpha, dt, look, pred?.local);
+    for (const p of state.players) this.drawPlayer(state, p, prev.players[p.id]!, alpha, dt, look, p.id === this.local ? pred?.local : pred?.players?.[p.id]);
     state.balls.forEach((b, i) => this.drawBall(b, prev.balls[i]!, alpha, state, pred?.balls?.[b.id]));
     this.placeCamera(state, local, prev.players[local.id]!, alpha, look, dt, pred?.local);
+    // Overtime: show each team's back line wherever the referee says it is.
+    const shrunk = state.backLine < state.arena.court.halfLength - 0.01;
+    const bl = this.backLineMeshes;
+    bl[0].visible = bl[1].visible = shrunk;
+    if (shrunk) { bl[0].position.x = -state.backLine; bl[1].position.x = state.backLine; }
     this.drawFpArms(state, local, dt);
     this.target.visible = !!state.target;
     if (state.target) {
@@ -171,7 +218,14 @@ export class GameView {
     this.renderer.render(this.scene, this.camera);
   }
 
-  private drawPlayer(state: GameState, p: Player, prev: { x: number; y: number; z: number }, alpha: number, dt: number, look: { yaw: number; pitch: number }, selfPred?: { x: number; y: number; z: number }): void {
+  /** Pose a character through the animation contract (src/anim). The throw clock is mirrored for the first-person arms. */
+  private animate(c: Character, input: AnimInput): void {
+    c.anim.throwT = c.throwAnim;
+    applyPose(c, computePose(c.anim, input));
+    c.throwAnim = c.anim.throwT;
+  }
+
+  private drawPlayer(state: GameState, p: Player, prev: { x: number; y: number; z: number }, alpha: number, dt: number, look: { yaw: number; pitch: number }, placed?: { x: number; y: number; z: number; yaw?: number }): void {
     const c = this.chars[p.id]!;
     const ragdolled = this.ragdolls.has(p.id);
     const firstPersonSelf = p.id === this.local && !this.thirdPerson && p.life !== 'out';
@@ -190,27 +244,42 @@ export class GameView {
       // Knocked out: sitting in the bleachers, watching the court.
       c.root.position.set(seat.x, seat.y - 0.45, seat.z + Math.sin(seat.yaw) * 0.1);
       c.root.rotation.y = seat.yaw;
-      pose(c, {
-        speed: 0, dt, pitch: p.id === this.local ? look.pitch : 0, sitting: true,
-        crouching: false, sliding: false, airborne: false, holding: false, action: 'none', actionT: 0, windup: 0.25,
-      });
+      this.animate(c, { ...IDLE_ANIM, body: c.body, dt, pitch: p.id === this.local ? look.pitch : 0, sitting: true });
       return;
     }
-    const sp = p.id === this.local ? selfPred : undefined;
+    const sp = placed;
     c.root.position.set(sp ? sp.x : lerp(prev.x, p.pos.x, alpha), sp ? sp.y : lerp(prev.y, p.pos.y, alpha), sp ? sp.z : lerp(prev.z, p.pos.z, alpha));
-    const yaw = p.id === this.local ? look.yaw : p.yaw;
+    const yaw = p.id === this.local ? look.yaw : placed?.yaw ?? p.yaw;
     const pitch = p.id === this.local ? look.pitch : p.pitch;
     c.root.rotation.y = yaw;
     const a = p.action;
     const held = p.held >= 0;
-    pose(c, {
-      speed: Math.hypot(p.vel.x, p.vel.z), dt, pitch, sprinting: p.sprinting,
+    const speed = Math.hypot(p.vel.x, p.vel.z);
+    // Movement direction relative to facing (viewDir: forward = (cos yaw, 0, -sin yaw), right = (sin yaw, 0, cos yaw)).
+    const fwd = speed > 0.1 ? (p.vel.x * Math.cos(yaw) - p.vel.z * Math.sin(yaw)) / speed : 1;
+    const strafe = speed > 0.1 ? (p.vel.x * Math.sin(yaw) + p.vel.z * Math.cos(yaw)) / speed : 0;
+    const dashAt = this.dashAt.get(p.id);
+    const dashT = dashAt !== undefined && state.time - dashAt < 0.35 ? state.time - dashAt : -1;
+    const dive = this.diveClock(p, dt);
+    this.animate(c, {
+      body: c.body, dt, speed, forward: fwd, strafe, pitch, sprinting: p.sprinting,
       crouching: p.crouching, sliding: p.slideT > 0, airborne: !p.onGround,
+      dashT, dashSide: dashT >= 0 ? (strafe > 0 ? 1 : -1) : 0,
+      diveT: dive ? dive.t / PLAYER.diveTime : -1, diveDir: dive ? yaw - dive.heading : 0,
       holding: held, action: a.kind, actionT: 't' in a ? a.t : 0,
-      windup: held ? BALLS[state.balls[p.held]!.type].windup : 0.25,
+      windup: held ? BALLS[state.balls[p.held]!.type].windup : 0.25, sitting: false,
     });
     // Blink during spawn protection.
     if (p.protectT > 0) c.root.visible = Math.floor(p.protectT * 10) % 2 === 0;
+  }
+
+  private diveClock(p: Player, dt: number): { t: number; heading: number } | undefined {
+    if (p.diveT <= 0) { this.dives.delete(p.id); return undefined; }
+    const simT = PLAYER.diveTime - p.diveT;
+    let d = this.dives.get(p.id);
+    if (!d) { d = { t: simT, heading: Math.atan2(-p.vel.z, p.vel.x) }; this.dives.set(p.id, d); }
+    else d.t = Math.abs(d.t + dt - simT) > 0.1 ? simT : Math.min(PLAYER.diveTime, d.t + dt);
+    return d;
   }
 
   /** Direction a seated spectator faces (the court). */
@@ -238,7 +307,7 @@ export class GameView {
       c.root.updateMatrixWorld(true);
       m.position.copy(c.meshes.handR.localToWorld(new THREE.Vector3(0, -0.04, -(BALLS[b.type].radius + 0.02))));
     } else {
-      // Loose balls sit where the referee says — or where forward prediction
+      // Loose balls sit where the referee says, or where forward prediction
       // puts them in online mode (pos + vel × Δt, computed by the caller).
       m.position.set(pred ? pred.x : lerp(prev.x, b.pos.x, alpha), pred ? pred.y : lerp(prev.y, b.pos.y, alpha), pred ? pred.z : lerp(prev.z, b.pos.z, alpha));
     }
@@ -270,7 +339,7 @@ export class GameView {
     const c = this.chars[me.id]!;
     const speed = Math.hypot(me.vel.x, me.vel.z);
     this.fpPhase += speed * dt * 2.4;
-    const fp = a.kind === 'catch' ? 'catch' : a.kind === 'block' ? 'block' : a.kind === 'aim' ? 'aim'
+    const fp = a.kind === 'catch' || (me.diveT > 0 && !ball) ? 'catch' : a.kind === 'block' ? 'block' : a.kind === 'aim' ? 'aim'
       : c.throwAnim > 0 ? 'throw' : ball ? 'carry' : 'idle';
     poseFpArms(this.fpArms, {
       pose: fp,
@@ -284,6 +353,10 @@ export class GameView {
   }
 
   private placeCamera(state: GameState, me: Player, prev: { x: number; y: number; z: number }, alpha: number, look: { yaw: number; pitch: number }, dt: number, selfPred?: { x: number; y: number; z: number }): void {
+    // FOV kick from last frame's camera feel; none while out.
+    if (me.life === 'out') this.feelOff = { y: 0, side: 0, roll: 0, pitch: 0, fov: 0 };
+    const fov = this.baseFov + this.feelOff.fov;
+    if (Math.abs(this.camera.fov - fov) > 0.01) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
     if (me.life === 'out' && this.ragdolls.has(me.id)) {
       // Kill camera: third person, locked on your own flying ragdoll, whatever view you were in.
       const target = this.chars[me.id]!.meshes.pelvis.getWorldPosition(new THREE.Vector3());
@@ -303,17 +376,29 @@ export class GameView {
     const pos = seat ? { x: seat.x, y: seat.y, z: seat.z }
       : (selfPred ?? { x: lerp(prev.x, me.pos.x, alpha), y: lerp(prev.y, me.pos.y, alpha), z: lerp(prev.z, me.pos.z, alpha) });
     let eye = seat ? v3(seat.x, seat.y + SEATED_EYE, seat.z) : eyePos({ ...me, pos });
+    if (!seat) {
+      this.eyeH += (eye.y - pos.y - this.eyeH) * (1 - Math.exp(-14 * dt));
+      eye.y = pos.y + this.eyeH;
+    }
     const f = viewDir(look.yaw, look.pitch);
     const r = rightDir(look.yaw);
     let roll = 0;
     if (!seat) {
-      // Sprinting leans you forward: the camera drops and moves ahead with the head.
-      const k = 1 - Math.exp(-10 * dt);
-      this.camLean += ((me.sprinting && me.life === 'active' ? 1 : 0) - this.camLean) * k;
-      const fl = viewDir(look.yaw, 0);
-      const speed = Math.hypot(me.vel.x, me.vel.z);
-      const bob = me.onGround && me.life === 'active' ? Math.abs(Math.sin(this.fpPhase)) * 0.035 * Math.min(1, speed / 4.5) : 0;
-      eye = v3(eye.x + fl.x * 0.15 * this.camLean, eye.y - 0.1 * this.camLean - bob, eye.z + fl.z * 0.15 * this.camLean);
+      // Step bob, sprint lean, landing dip, strafe roll and FOV kick (src/render/camfeel.ts).
+      const fwd = me.vel.x * Math.cos(look.yaw) - me.vel.z * Math.sin(look.yaw);
+      const side = me.vel.x * Math.sin(look.yaw) + me.vel.z * Math.cos(look.yaw);
+      const dashAt = this.dashAt.get(me.id);
+      const dashT = dashAt !== undefined && state.time - dashAt < 0.35 ? state.time - dashAt : -1;
+      const active = me.life === 'active';
+      this.feelOff = cameraFeel(this.feel, {
+        dt, speed: active ? Math.hypot(me.vel.x, me.vel.z) : 0, forward: active ? fwd : 0, strafe: active ? side : 0,
+        vy: me.vel.y, onGround: me.onGround || !active, sprinting: active && me.sprinting, crouching: me.crouching,
+        sliding: me.slideT > 0 || me.diveT > 0, dashT, dashSide: dashT >= 0 ? (side > 0 ? 1 : -1) : 0,
+        thirdPerson: this.thirdPerson,
+      });
+      const o = this.feelOff;
+      eye = v3(eye.x + r.x * o.side, eye.y + o.y, eye.z + r.z * o.side);
+      roll -= o.roll; // camfeel's + roll leans the head right; three's + z rolls it left
       // Tripped: the camera is locked to your falling head, then eases back up as you stand.
       const rd = this.ragdolls.get(me.id);
       if (me.life === 'tripped' && rd) {
@@ -340,6 +425,11 @@ export class GameView {
     }
     if (this.thirdPerson) {
       const b = state.arena.bounds;
+      const at = new THREE.Vector3(eye.x, eye.y, eye.z);
+      // Jump straight there after a respawn or a change of view.
+      if (!this.follow || this.follow.distanceTo(at) > 2) this.follow = at;
+      else this.follow.lerp(at, 1 - Math.exp(-FOLLOW_K * dt));
+      eye = v3(this.follow.x, this.follow.y, this.follow.z);
       const cam = new THREE.Vector3(eye.x - f.x * 3 + r.x * 0.6, eye.y - f.y * 3 + 0.3, eye.z - f.z * 3 + r.z * 0.6);
       cam.x = Math.min(b.maxX - 0.3, Math.max(b.minX + 0.3, cam.x));
       cam.z = Math.min(b.maxZ - 0.3, Math.max(b.minZ + 0.3, cam.z));
@@ -347,14 +437,16 @@ export class GameView {
       this.camera.position.copy(cam);
       this.camera.lookAt(eye.x + f.x * 20 + r.x * 0.6, eye.y + f.y * 20 + 0.3, eye.z + f.z * 20 + r.z * 0.6);
     } else {
+      this.follow = undefined;
       if (seat) {
         this.camera.position.set(eye.x, eye.y, eye.z);
         this.camera.rotation.set(look.pitch, look.yaw - Math.PI / 2, 0, 'YXZ');
         return;
       }
       this.camera.position.set(eye.x, eye.y, eye.z);
-      this.camera.rotation.set(look.pitch, look.yaw - Math.PI / 2, roll, 'YXZ');
+      this.camera.rotation.set(look.pitch + this.feelOff.pitch, look.yaw - Math.PI / 2, roll, 'YXZ');
     }
+
   }
 }
 

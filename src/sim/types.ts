@@ -21,10 +21,12 @@ export interface PlayerInput {
   secondary: boolean;
   /** E: pick up / catch with empty hands; hold with a ball to raise it as a shield. */
   use: boolean;
+  /** Tumble dodge in the held direction (forward if none). The sim detects the press. */
+  dodge: boolean;
 }
 
 export const NO_INPUT: PlayerInput = {
-  moveX: 0, moveZ: 0, yaw: 0, pitch: 0, sprint: false, crouch: false, jump: false, primary: false, secondary: false, use: false,
+  moveX: 0, moveZ: 0, yaw: 0, pitch: 0, sprint: false, crouch: false, jump: false, primary: false, secondary: false, use: false, dodge: false,
 };
 
 export type Life = 'active' | 'tripped' | 'out';
@@ -50,6 +52,9 @@ export interface Player {
   sprinting: boolean;
   slideT: number; // > 0 while sliding
   slideCooldown: number;
+  /** > 0 while diving or rolling (seconds left). forceVel holds the direction at full speed. */
+  diveT: number;
+  diveCooldown: number;
   stamina: number;
   staminaIdle: number; // seconds since stamina was last used
   life: Life;
@@ -71,6 +76,7 @@ export interface Player {
   /** E was pressed while already holding a ball: holding E keeps the shield up. */
   useShield: boolean;
   prevJump: boolean;
+  prevDodge: boolean;
   /** Dodgecoins earned this session (target hits). */
   coins: number;
   /** In-match score (§6.1). */
@@ -112,11 +118,13 @@ export type SimEvent =
   | { t: 'catch'; player: number; ball: number; thrower: number }
   | { t: 'block'; player: number; ball: number; broke: boolean }
   | { t: 'dash'; player: number }
+  | { t: 'dive'; player: number }
   | { t: 'slowmo'; cause: 'big_oof' | 'target'; seconds: number }
   | { t: 'target_spawn' }
   | { t: 'target_hit'; player: number; coins: number }
   | { t: 'target_gone' }
-  | { t: 'ko'; player: number; by: number; ball: number; cause: 'hit' | 'catch' | 'line' | 'heavy_catch'; point: Vec3; impulse: Vec3; seed: number; special: string[] }
+  /** ballVel: the ball's velocity at contact (hit and heavy_catch), so every client can throw the body around the same way. */
+  | { t: 'ko'; player: number; by: number; ball: number; cause: 'hit' | 'catch' | 'line' | 'heavy_catch'; point: Vec3; impulse: Vec3; seed: number; special: string[]; ballVel?: Vec3 }
   | { t: 'trip'; player: number; cause: 'wall' | 'collision' | 'heavy' | 'speedball'; impulse: Vec3; seed: number }
   | { t: 'getup'; player: number }
   | { t: 'revive'; player: number }
@@ -125,7 +133,8 @@ export type SimEvent =
   | { t: 'dodge'; player: number; ball: number }
   | { t: 'round_start'; round: number }
   | { t: 'round_end'; winner: Team; score: [number, number] }
-  | { t: 'match_end'; winner: Team };
+  /** reason: first to RULES.roundsToWin, more round wins when the clock ran out, or the sudden-death knockout (§5.1). */
+  | { t: 'match_end'; winner: Team; reason: 'rounds' | 'time' | 'sudden_death' };
 
 export type Phase = 'countdown' | 'play' | 'round_end' | 'match_end';
 
@@ -155,4 +164,12 @@ export interface GameState {
   /** Real seconds of play until the next target appears. */
   targetTimer: number;
   target: { pos: Vec3; vz: number; t: number } | null;
+  /** Real seconds left on the match clock (§5.1, 10:00). Counts real time, so slow motion does not stretch it. */
+  matchClock: number;
+  /** Game seconds the current round has been in play. Overtime starts at 2:30 (§5.1). */
+  roundT: number;
+  /** Metres from the centerline to each team's back boundary. court.halfLength until overtime shrinks it. */
+  backLine: number;
+  /** The clock ran out with round wins tied: the next knockout by either side ends the match. */
+  suddenDeath: boolean;
 }

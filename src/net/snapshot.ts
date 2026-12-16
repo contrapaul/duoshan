@@ -2,7 +2,7 @@
  * Binary snapshot codec (PROJECT_PLAN.md §13.5): quantised to 1 cm positions,
  * 16-bit angles and small fixed-point fields for the HUD (stamina, charge,
  * timers, stats). Full snapshots for now; delta compression comes in Phase 2.
- * At 8v8 with 8 balls a snapshot is ~733 bytes, ~22 KB/s at 30 Hz.
+ * At 8v8 with 8 balls a snapshot is ~740 bytes, ~22 KB/s at 30 Hz.
  *
  * Little-endian is pinned explicitly at every multi-byte operation: some
  * runtimes (e.g. certain Node 24 builds) default DataView to big-endian, and
@@ -38,6 +38,7 @@ export interface PlayerSnap {
   stamina: number; // 0..PLAYER.staminaMax
   actionT: number; // seconds
   tripT: number; // seconds
+  diveT: number; // seconds
   reviveT: number; // seconds
   outOrder: number;
   coins: number; kos: number; catches: number; blocks: number; score: number;
@@ -48,12 +49,15 @@ export interface Snapshot {
   tick: number; phase: (typeof PHASES)[number]; score: [number, number];
   players: PlayerSnap[]; balls: BallSnap[];
   round: number; phaseT: number; slowT: number; timeScale: number;
+  matchClock: number; roundT: number; backLine: number; suddenDeath: boolean;
   target: { x: number; y: number; z: number; t: number } | null;
+  /** Per human: the newest input sequence number the referee had applied by this tick. */
+  acks: { id: number; seq: number }[];
 }
 
-export function encodeSnapshot(s: GameState): ArrayBuffer {
+export function encodeSnapshot(s: GameState, acks: readonly { id: number; seq: number }[] = []): ArrayBuffer {
   const target = s.target;
-  const size = 1 + 4 + 1 + 2 + 2 + 7 + (target ? 7 : 0) + s.players.length * 33 + s.balls.length * 14;
+  const size = 1 + 4 + 1 + 2 + 2 + 7 + 7 + (target ? 7 : 0) + s.players.length * 33 + s.balls.length * 14 + 1 + acks.length * 5;
   const buf = new ArrayBuffer(size);
   const v = new DataView(buf);
   let o = 0;
@@ -67,6 +71,11 @@ export function encodeSnapshot(s: GameState): ArrayBuffer {
   v.setUint16(o, u16(s.phaseT * 100), true); o += 2;
   v.setUint16(o, u16(s.slowT * 100), true); o += 2;
   v.setUint8(o++, u8(s.timeScale * 255));
+  // §5.1 match clock, round time, back line, sudden death (u16 tenths, u16 cm, u8).
+  v.setUint16(o, u16(s.matchClock * 10), true); o += 2;
+  v.setUint16(o, u16(s.roundT * 10), true); o += 2;
+  v.setUint16(o, u16(s.backLine * 100), true); o += 2;
+  v.setUint8(o++, s.suddenDeath ? 1 : 0);
   v.setUint8(o++, target ? 1 : 0);
   if (target) {
     v.setInt16(o, cm(target.pos.x), true); o += 2;
@@ -81,7 +90,7 @@ export function encodeSnapshot(s: GameState): ArrayBuffer {
     v.setInt16(o, cm(p.pos.z), true); o += 2;
     v.setUint16(o, ang16(p.yaw), true); o += 2;
     v.setInt8(o++, Math.round(p.pitch * 80));
-    v.setUint8(o++, LIVES.indexOf(p.life) | (p.crouching ? 4 : 0) | (p.sprinting ? 8 : 0) | (p.slideT > 0 ? 16 : 0) | (p.onGround ? 32 : 0));
+    v.setUint8(o++, LIVES.indexOf(p.life) | (p.crouching ? 4 : 0) | (p.sprinting ? 8 : 0) | (p.slideT > 0 ? 16 : 0) | (p.onGround ? 32 : 0) | (p.diveT > 0 ? 64 : 0));
     v.setInt8(o++, p.held);
     v.setUint8(o++, ACTIONS.indexOf(p.action.kind));
     v.setInt16(o, cm(p.vel.x), true); o += 2;
@@ -89,7 +98,8 @@ export function encodeSnapshot(s: GameState): ArrayBuffer {
     v.setInt16(o, cm(p.vel.z), true); o += 2;
     v.setUint8(o++, u8((p.stamina / PLAYER.staminaMax) * 255));
     v.setUint16(o, u16(('t' in p.action ? p.action.t : 0) * 1000), true); o += 2;
-    v.setUint16(o, u16(p.tripT * 1000), true); o += 2;
+    // One slot for both: you are never tripped and diving at once (flag 64 says which).
+    v.setUint16(o, u16((p.diveT > 0 ? p.diveT : p.tripT) * 1000), true); o += 2;
     v.setUint16(o, u16(p.reviveT * 100), true); o += 2;
     v.setUint8(o++, u8(p.outOrder));
     v.setUint16(o, u16(p.coins), true); o += 2;
@@ -106,6 +116,12 @@ export function encodeSnapshot(s: GameState): ArrayBuffer {
     v.setInt16(o, cm(b.vel.y), true); o += 2;
     v.setInt16(o, cm(b.vel.z), true); o += 2;
   }
+  // Input acks for client-side prediction (u8 player id, u32 seq).
+  v.setUint8(o++, acks.length);
+  for (const a of acks) {
+    v.setUint8(o++, a.id);
+    v.setUint32(o, a.seq, true); o += 4;
+  }
   return buf;
 }
 
@@ -121,6 +137,10 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot {
   const phaseT = v.getUint16(o, true) / 100; o += 2;
   const slowT = v.getUint16(o, true) / 100; o += 2;
   const timeScale = v.getUint8(o++) / 255;
+  const matchClock = v.getUint16(o, true) / 10; o += 2;
+  const roundT = v.getUint16(o, true) / 10; o += 2;
+  const backLine = v.getUint16(o, true) / 100; o += 2;
+  const suddenDeath = v.getUint8(o++) === 1;
   const hasTarget = v.getUint8(o++) === 1;
   const target = hasTarget
     ? { x: v.getInt16(o, true) / 100, y: v.getInt16(o + 2, true) / 100, z: v.getInt16(o + 4, true) / 100, t: v.getUint8(o + 6) }
@@ -142,7 +162,8 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot {
     const vz = v.getInt16(o, true) / 100; o += 2;
     const stamina = v.getUint8(o++) * (PLAYER.staminaMax / 255);
     const actionT = v.getUint16(o, true) / 1000; o += 2;
-    const tripT = v.getUint16(o, true) / 1000; o += 2;
+    const bodyT = v.getUint16(o, true) / 1000; o += 2;
+    const diving = !!(f & 64);
     const reviveT = v.getUint16(o, true) / 100; o += 2;
     const outOrder = v.getUint8(o++);
     const coins = v.getUint16(o, true); o += 2;
@@ -150,7 +171,7 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot {
     const catches = v.getUint8(o++);
     const blocks = v.getUint8(o++);
     const scoreP = v.getUint8(o++);
-    players.push({ id, x, y, z, yaw, pitch, life: LIVES[f & 3]!, crouching: !!(f & 4), sprinting: !!(f & 8), sliding: !!(f & 16), held, action, vx, vy, vz, stamina, actionT, tripT, reviveT, outOrder, coins, kos, catches, blocks, score: scoreP, onGround: !!(f & 32) });
+    players.push({ id, x, y, z, yaw, pitch, life: LIVES[f & 3]!, crouching: !!(f & 4), sprinting: !!(f & 8), sliding: !!(f & 16), held, action, vx, vy, vz, stamina, actionT, tripT: diving ? 0 : bodyT, diveT: diving ? Math.max(0.001, bodyT) : 0, reviveT, outOrder, coins, kos, catches, blocks, score: scoreP, onGround: !!(f & 32) });
   }
   const balls: BallSnap[] = [];
   for (let i = 0; i < nb; i++) {
@@ -164,7 +185,14 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot {
     const vz = v.getInt16(o, true) / 100; o += 2;
     balls.push({ id, x, y, z, vx, vy, vz, state: BALL_STATES[f & 15]!, type: BALL_TYPES[f >> 4]! });
   }
-  return { tick, phase, score, players, balls, round, phaseT, slowT, timeScale, target };
+  const acks: { id: number; seq: number }[] = [];
+  const na = o < v.byteLength ? v.getUint8(o++) : 0;
+  for (let i = 0; i < na; i++) {
+    const id = v.getUint8(o++);
+    acks.push({ id, seq: v.getUint32(o, true) });
+    o += 4;
+  }
+  return { tick, phase, score, players, balls, round, phaseT, slowT, timeScale, matchClock, roundT, backLine, suddenDeath, target, acks };
 }
 
 /** Rebuild an Action from the wire fields; sim-only extras use local context. */
@@ -188,6 +216,10 @@ export function applySnapshot(s: GameState, d: Snapshot): void {
   s.phaseT = d.phaseT;
   s.slowT = d.slowT;
   s.timeScale = d.timeScale;
+  s.matchClock = d.matchClock;
+  s.roundT = d.roundT;
+  s.backLine = d.backLine;
+  s.suddenDeath = d.suddenDeath;
   s.target = d.target ? { pos: { x: d.target.x, y: d.target.y, z: d.target.z }, vz: 0, t: d.target.t } : null;
   for (const ps of d.players) {
     const p = s.players[ps.id];
@@ -203,6 +235,7 @@ export function applySnapshot(s: GameState, d: Snapshot): void {
     p.life = ps.life;
     p.stamina = ps.stamina;
     p.tripT = ps.tripT;
+    p.diveT = ps.diveT;
     p.reviveT = ps.reviveT;
     p.outOrder = ps.outOrder;
     p.held = ps.held;
@@ -220,6 +253,7 @@ export function applySnapshot(s: GameState, d: Snapshot): void {
     b.vel = { x: bs.vx, y: bs.vy, z: bs.vz };
     b.state = bs.state;
     b.type = bs.type;
+    b.holder = bs.state === 'held' ? (s.players.find((p) => p.held === bs.id)?.id ?? -1) : -1;
   }
 }
 

@@ -4,6 +4,13 @@ import { NO_INPUT } from '../sim/types';
 import { applySnapshot, decodeSnapshot, encodeSnapshot } from './snapshot';
 
 describe('snapshot codec', () => {
+  it('carries input acks for each human', () => {
+    const s = createGame({ seed: 1, teamSize: 2 });
+    const d = decodeSnapshot(encodeSnapshot(s, [{ id: 1, seq: 70000 }, { id: 3, seq: 5 }]));
+    expect(d.acks).toEqual([{ id: 1, seq: 70000 }, { id: 3, seq: 5 }]);
+    expect(decodeSnapshot(encodeSnapshot(s)).acks).toEqual([]);
+  });
+
   it('round-trips positions to 1 cm and angles closely', () => {
     const s = createGame({ seed: 1, teamSize: 8 });
     s.players[3]!.pos = { x: -3.456, y: 0.42, z: 2.001 };
@@ -69,6 +76,22 @@ describe('snapshot codec', () => {
     expect(p.outOrder).toBe(2);
     expect(p.reviveT).toBeCloseTo(2.4, 2);
     expect(d2.target).toEqual({ x: -12.5, y: 4.2, z: 0, t: 42 });
+  });
+
+  it('round-trips the match-rules header fields', () => {
+    const s = createGame({ seed: 21, teamSize: 3 });
+    s.matchClock = 456.7;
+    s.roundT = 163.25;
+    s.backLine = 5.42;
+    s.suddenDeath = true;
+    const d = decodeSnapshot(encodeSnapshot(s));
+    expect(d.matchClock).toBeCloseTo(456.7, 1);
+    expect(d.roundT).toBeCloseTo(163.3, 1);
+    expect(d.backLine).toBeCloseTo(5.42, 2);
+    expect(d.suddenDeath).toBe(true);
+    s.suddenDeath = false;
+    const d2 = decodeSnapshot(encodeSnapshot(s));
+    expect(d2.suddenDeath).toBe(false);
   });
 
   it('applySnapshot writes the decoded state back into a client state container', () => {

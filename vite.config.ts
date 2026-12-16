@@ -18,6 +18,7 @@ export default defineConfig({
       input: {
         main: resolve(import.meta.dirname, 'index.html'),
         latency: resolve(import.meta.dirname, 'latency.html'),
+        editor: resolve(import.meta.dirname, 'editor.html'),
       },
     },
   },

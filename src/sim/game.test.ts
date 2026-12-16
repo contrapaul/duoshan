@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { aimAt, createBrain, botInputs, type BotBrain } from '../bots/bot';
-import { createGame, eyePos, step } from './game';
+import { createGame, eyePos, playerHeight, step } from './game';
 import { v3 } from './math';
+import { HANDLING, PLAYER } from './tuning';
 import { NO_INPUT, type GameState, type PlayerInput, type SimEvent } from './types';
 
 function idle(state: GameState): PlayerInput[] {
@@ -55,7 +56,7 @@ describe('ball handling', () => {
   function throwAt(s: GameState, catchAtTick: number | null, blockTick: number | null = null): SimEvent[] {
     const a = s.players[0]!;
     const b = s.players[1]!;
-    // Fully aimed throw (1.2 s hold → tightest spread) with a ballistic solution.
+    // Fully aimed throw (held past full charge → tightest spread) with a ballistic solution.
     const { yaw, pitch } = aimAt(a, b, 18, 1);
     const events: SimEvent[] = [];
     for (let t = 0; t < 180; t++) {
@@ -67,6 +68,14 @@ describe('ball handling', () => {
     }
     return events;
   }
+
+  it('a ball knockout carries the ball velocity at contact, for the ragdoll hit', () => {
+    const s = setupThrow();
+    const ev = throwAt(s, null);
+    const ko = ev.find((e) => e.t === 'ko');
+    expect(ko && ko.t === 'ko' && ko.ballVel).toBeTruthy();
+    if (ko?.t === 'ko' && ko.ballVel) expect(ko.ballVel.x).toBeGreaterThan(5); // thrown toward +x
+  });
 
   it('a live ball knocks out an opponent', () => {
     const s = setupThrow();
@@ -82,6 +91,25 @@ describe('ball handling', () => {
     expect(ev.some((e) => e.t === 'catch')).toBe(true);
     expect(s.players[1]!.held).toBeGreaterThanOrEqual(0);
     expect(s.players[0]!.life).toBe('out');
+  });
+
+  it('the catch rewind (slice 2c C2) widens the timing that catches, and 0 turns it off', () => {
+    const catchingTicks = (rewind: number): number[] => {
+      const saved = HANDLING.catchRewindTicks;
+      HANDLING.catchRewindTicks = rewind;
+      const out: number[] = [];
+      try {
+        for (let t = 72; t < 110; t++) {
+          const s = setupThrow();
+          if (throwAt(s, t).some((e) => e.t === 'catch')) out.push(t);
+        }
+      } finally { HANDLING.catchRewindTicks = saved; }
+      return out;
+    };
+    const without = catchingTicks(0);
+    const withRewind = catchingTicks(12);
+    for (const t of without) expect(withRewind).toContain(t); // never harder
+    expect(withRewind.length).toBeGreaterThan(without.length);
   });
 
   it('a catch pressed far too early whiffs and the ball hits', () => {
@@ -195,6 +223,18 @@ describe('playtest 1 changes', () => {
     for (let t = 0; t < 20; t++) {
       const inputs = idle(s);
       inputs[0] = { ...NO_INPUT, yaw: 0, pitch: 0, use: t < 2 };
+      step(s, inputs);
+    }
+    expect(a.held).toBe(ball.id);
+  });
+
+  it('left click with empty hands picks up a ball', () => {
+    const { s, a } = duel();
+    const ball = s.balls[0]!;
+    ball.pos = v3(-4.2, ball.pos.y, 0);
+    for (let t = 0; t < 20; t++) {
+      const inputs = idle(s);
+      inputs[0] = { ...NO_INPUT, yaw: 0, pitch: 0, primary: t < 1 }; // a one-tick click
       step(s, inputs);
     }
     expect(a.held).toBe(ball.id);
@@ -529,5 +569,141 @@ describe('holding a ball', () => {
     runTicks(s, 60 * 60);
     expect(p.held).toBe(ball.id);
     expect(ball.state).toBe('held');
+  });
+});
+
+describe('tumble dodge', () => {
+  function diver(): { s: GameState; me: GameState['players'][number] } {
+    const s = createGame({ seed: 1, teamSize: 1 });
+    live(s);
+    const me = s.players[0]!;
+    me.pos = v3(-6, 0, 0);
+    return { s, me };
+  }
+  const press = (over: Partial<PlayerInput> = {}) => (s: GameState) => {
+    const all = idle(s);
+    all[0] = { ...all[0]!, dodge: true, ...over };
+    return all;
+  };
+  const ticks = Math.round(PLAYER.diveTime * 60);
+
+  it('dives about 4.5 m in the held direction, low, then stands again', () => {
+    const { s, me } = diver();
+    me.pos = v3(-5, 0, -3);
+    const ev = runTicks(s, 1, press({ moveX: 1 }));
+    expect(ev.some((e) => e.t === 'dive')).toBe(true);
+    runTicks(s, 10);
+    expect(playerHeight(me)).toBe(PLAYER.diveHeight);
+    runTicks(s, ticks);
+    expect(me.diveT).toBe(0);
+    expect(playerHeight(me)).toBe(PLAYER.height);
+    expect(me.pos.x).toBeCloseTo(-5, 1); // facing +x, so right is +z
+    expect(me.pos.z + 3).toBeGreaterThan(4);
+    expect(me.pos.z + 3).toBeLessThan(5);
+  });
+
+  it('goes forward with no direction held, and cannot be steered', () => {
+    const { s, me } = diver();
+    runTicks(s, 1, press());
+    runTicks(s, 20, press({ moveX: 1, moveZ: -1 }));
+    expect(me.pos.x).toBeGreaterThan(-5);
+    expect(me.pos.z).toBeCloseTo(0, 2);
+  });
+
+  it('costs stamina, has a cooldown, and holding the key does not repeat it', () => {
+    const { s, me } = diver();
+    runTicks(s, 1, press({ moveX: 1 }));
+    expect(me.stamina).toBeCloseTo(PLAYER.staminaMax - PLAYER.diveStaminaCost, 5);
+    runTicks(s, ticks + 5, press());
+    expect(me.diveT).toBe(0);
+    runTicks(s, 1);
+    runTicks(s, 1, press()); // a fresh press, still cooling down
+    expect(me.diveT).toBe(0);
+    runTicks(s, Math.round(PLAYER.diveCooldown * 60) + 1);
+    me.stamina = PLAYER.diveStaminaCost / 2;
+    me.staminaIdle = 0;
+    runTicks(s, 1, press()); // too tired
+    expect(me.diveT).toBe(0);
+    runTicks(s, 1);
+    me.stamina = PLAYER.staminaMax;
+    runTicks(s, 1, press({ moveX: -1 }));
+    expect(me.diveT).toBeGreaterThan(0);
+  });
+
+  it('keeps a held ball, drops the wind-up, and cannot throw or catch until it ends', () => {
+    const { s, me } = diver();
+    const ball = s.balls[0]!;
+    ball.state = 'held'; ball.holder = 0; me.held = ball.id;
+    runTicks(s, 20, press({ dodge: false, primary: true }));
+    expect(me.action.kind).toBe('aim');
+    runTicks(s, 1, press({ primary: true, moveX: 1 }));
+    expect(me.diveT).toBeGreaterThan(0);
+    expect(me.action.kind).toBe('none');
+    runTicks(s, 5);
+    runTicks(s, 5, press({ dodge: false, primary: true }));
+    expect(me.action.kind).toBe('none');
+    expect(me.held).toBe(ball.id);
+  });
+
+  it('goes under a ball at head height but is still knocked out by a low one', () => {
+    for (const [y, life] of [[1.5, 'active'], [0.5, 'out']] as const) {
+      const { s, me } = diver();
+      runTicks(s, 1, press({ moveX: 1 }));
+      runTicks(s, 5);
+      const ball = s.balls[0]!;
+      Object.assign(ball, { state: 'live', thrower: 1, throwerTeam: 1, pos: v3(me.pos.x + 1, y, me.pos.z + 0.3), vel: v3(-20, 0, 7) });
+      runTicks(s, 8);
+      expect(me.life, `ball at ${y} m`).toBe(life);
+    }
+  });
+});
+
+describe('sprint', () => {
+  it('builds from run speed to sprint speed over about a quarter of a second', () => {
+    const s = createGame({ seed: 1, teamSize: 1 });
+    live(s);
+    const me = s.players[0]!;
+    me.pos = v3(-8, 0, 0);
+    const go = (st: GameState) => { const a = idle(st); a[0] = { ...a[0]!, moveZ: 1, sprint: true }; return a; };
+    runTicks(s, 8, go);
+    expect(Math.hypot(me.vel.x, me.vel.z)).toBeLessThan(PLAYER.sprintSpeed - 0.5);
+    runTicks(s, 18, go);
+    expect(Math.hypot(me.vel.x, me.vel.z)).toBeCloseTo(PLAYER.sprintSpeed, 1);
+  });
+});
+
+describe('walking over a ball', () => {
+  function walker(type: 'standard' | 'heavy', over: Partial<PlayerInput> = {}) {
+    const s = createGame({ seed: 1, teamSize: 1, ballTypes: [type, 'standard'] });
+    live(s);
+    const me = s.players[0]!;
+    me.pos = v3(-7, 0, 0);
+    const ball = s.balls[0]!;
+    ball.pos = v3(-5, ball.pos.y, 0);
+    s.balls[1]!.pos = v3(8, 0.15, 4);
+    const go = (st: GameState) => { const a = idle(st); a[0] = { ...a[0]!, moveZ: 1, ...over }; return a; };
+    return { s, me, ball, go };
+  }
+
+  it('picks it up with empty hands and no button', () => {
+    const { s, me, ball, go } = walker('standard');
+    runTicks(s, 45, go);
+    expect(me.held).toBe(ball.id);
+  });
+
+  it('leaves it alone when the hands are full', () => {
+    const { s, me, ball, go } = walker('standard');
+    const mine = s.balls[1]!;
+    mine.state = 'held'; mine.holder = 0; me.held = mine.id;
+    runTicks(s, 45, go);
+    expect(me.held).toBe(mine.id);
+    expect(ball.state).toBe('rest');
+  });
+
+  it('a heavy ball is picked up even at a sprint, without a trip', () => {
+    const free = walker('heavy', { sprint: true });
+    runTicks(free.s, 45, free.go);
+    expect(free.me.held).toBe(free.ball.id);
+    expect(free.me.life).toBe('active');
   });
 });

@@ -10,8 +10,9 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: #0c1018; color: var(--ink); }
 canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
 .hidden { display: none !important; }
-.overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.45); z-index: 10; padding: 16px; }
-.panel { background: var(--panel); border: 1px solid #2c3444; border-radius: 12px; padding: 28px 32px; max-width: 640px; width: 100%; text-align: center; }
+/* Scrolls when the panel is taller than the screen; the panel's auto margins centre it without cutting off the top. */
+.overlay { position: fixed; inset: 0; display: flex; overflow-y: auto; background: rgba(0, 0, 0, 0.45); z-index: 10; padding: 16px; }
+.panel { background: var(--panel); border: 1px solid #2c3444; border-radius: 12px; padding: 28px 32px; max-width: 640px; width: 100%; margin: auto; text-align: center; }
 h1 { margin: 0; font-size: 44px; letter-spacing: 3px; color: var(--accent); }
 h1 span { color: var(--ink); font-weight: 400; }
 .sub { margin: 6px 0 20px; opacity: 0.75; }
@@ -83,3 +84,29 @@ body.slowmo #hud::before { content: ''; position: absolute; inset: 0; background
 #recover { position: absolute; top: 67%; left: 50%; transform: translateX(-50%); width: 260px; text-align: center; font-weight: 800; letter-spacing: 1px; }
 #recover .bar { height: 8px; margin-top: 6px; }
 #recoverFill { height: 100%; width: 0; background: var(--accent); }
+
+#clock { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); text-align: center; font-weight: 800; line-height: 1.1; }
+#clock .time { font-size: 30px; letter-spacing: 1px; font-variant-numeric: tabular-nums; }
+#clock small { display: block; font-size: 12px; letter-spacing: 3px; color: var(--accent); font-weight: 800; }
+#clock.sd small { color: #ff5a5a; }
+#score { top: 58px; }
+
+/* Key bindings list in the menu */
+.keys { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; column-gap: 24px; text-align: left; border-top: 1px solid #2c3444; padding-top: 10px; }
+.keys h3, .keys .regrow { grid-column: 1 / -1; }
+.keys h3 { margin: 0 0 8px; font-size: 12px; letter-spacing: 2px; text-transform: uppercase; opacity: 0.7; }
+.keys .krow { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; padding: 3px 0; font-size: 13px; }
+.keys .key { display: inline-block; min-width: 86px; text-align: center; padding: 2px 8px; border: 1px solid #3a4456; border-bottom-width: 3px; border-radius: 6px; background: #1a2130; font-family: ui-monospace, monospace; font-size: 12px; }
+.keys button { font-size: 11px; letter-spacing: 1px; padding: 5px 12px; margin: 0; }
+.keys .regrow { margin-top: 8px; text-align: center; }
+@media (max-width: 560px) { .keys { grid-template-columns: 1fr; } }
+
+/* End-of-match screen */
+.endpanel { max-width: 620px; }
+.endpanel h1 { font-size: 34px; letter-spacing: 2px; }
+.end-score { font-size: 22px; font-weight: 800; letter-spacing: 2px; }
+#end-table table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 12px 0 16px; }
+#end-table th { text-align: left; font-weight: 600; opacity: 0.6; padding: 3px 4px; }
+#end-table td { padding: 4px; border-top: 1px solid #2c3444; white-space: nowrap; }
+#end-table tr.me td { color: var(--accent); }
+#end-table tr.dim td { opacity: 0.5; }

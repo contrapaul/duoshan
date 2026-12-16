@@ -8,19 +8,28 @@ import { ARENAS, CLASSIC_GYM } from '../sim/arena';
 import { createGame, defaultBallTypes, step } from '../sim/game';
 import { DT } from '../sim/tuning';
 import type { BallType } from '../sim/tuning';
-import type { GameState, PlayerInput } from '../sim/types';
+import type { GameState, PlayerInput, SimEvent } from '../sim/types';
 import { GameView, snapPositions, type Snap } from '../render/view';
 import type { Quality } from '../render/scene';
 import { applySnapshot } from '../net/snapshot';
+import { LocalPredictor } from '../net/predict';
+import { CommandClock } from '../net/commands';
+import { EventQueue, placeBalls, placePlayers, SnapBuffer } from '../net/interp';
+import type { Snapshot } from '../net/snapshot';
 import { playEvents, unlockAudio } from './audio';
 import { Hud } from './hud';
 import { LocalInput } from './input';
 import { OnlineSession, type WelcomeMsg } from './online';
+import { loadLocalMap } from '../editor/store';
+import { buildSigns } from '../render/signs';
+import { toArena, type MapDoc } from '../sim/map';
+import { hideEndScreen, showEndScreen } from './endscreen';
+import { ACTIONS, ACTION_LABELS, DEFAULT_BINDINGS, formatKey, loadBindings, saveBindings, type Action } from './keys';
 
 const LOCAL = 0;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-interface Settings { arena: string; teamSize: number; difficulty: Difficulty; quality: Quality; balls: string; slowmo: string; sensitivity: number }
+interface Settings { arena: string; teamSize: number; difficulty: Difficulty; quality: Quality; balls: string; slowmo: string; sensitivity: number; fov: number }
 
 /** Put the last-used settings back into the menu. Only on page load, never on Play. */
 function restoreSettings(): void {
@@ -31,6 +40,46 @@ function restoreSettings(): void {
     // Ignore saved values the menu no longer offers (e.g. a removed option).
     if (el && (!(el instanceof HTMLSelectElement) || [...el.options].some((o) => o.value === String(v)))) el.value = String(v);
   }
+  const fovEl = document.getElementById('opt-fov') as HTMLInputElement | null;
+  if (fovEl) {
+    const fov = Number(saved.fov);
+    if (saved.fov !== undefined && !Number.isNaN(fov)) fovEl.value = String(Math.min(100, Math.max(60, fov)));
+    $('fov-val').textContent = `${fovEl.value}°`;
+  }
+}
+
+/** Render the key bindings list in the menu. Rebuilt whenever bindings change. */
+function buildKeybinds(): void {
+  const wrap = $('keybinds');
+  const bindings = loadBindings();
+  wrap.innerHTML = '<h3>Key bindings</h3>' + ACTIONS.map((a) =>
+    `<div class="krow"><span>${ACTION_LABELS[a]}</span><span class="key" id="key-${a}">${formatKey(bindings[a])}</span><button data-action="${a}">Change</button></div>`,
+  ).join('') + '<div class="regrow"><button id="reset-keys" class="secondary">Reset keys</button></div>';
+  wrap.querySelectorAll<HTMLButtonElement>('button[data-action]').forEach((btn) => {
+    btn.addEventListener('click', () => waitForKey(btn.dataset.action as Action, btn));
+  });
+  $<HTMLButtonElement>('reset-keys').onclick = () => {
+    saveBindings({ ...DEFAULT_BINDINGS });
+    if (input) input.bindings = loadBindings();
+    buildKeybinds();
+  };
+}
+
+/** Wait for the next key press to rebind one action. Esc cancels. */
+function waitForKey(action: Action, btn: HTMLButtonElement): void {
+  btn.textContent = 'Press a key...';
+  const onKey = (e: KeyboardEvent) => {
+    e.preventDefault();
+    window.removeEventListener('keydown', onKey, true);
+    if (e.code === 'Escape') { buildKeybinds(); return; }
+    const bindings = loadBindings();
+    bindings[action] = e.code;
+    // Keep other actions on distinct keys if they were freed up.
+    saveBindings(bindings);
+    if (input) input.bindings = loadBindings();
+    buildKeybinds();
+  };
+  window.addEventListener('keydown', onKey, true);
 }
 
 /** What the menu shows right now. */
@@ -44,6 +93,7 @@ function readSettings(): Settings {
     balls: get('opt-balls').value,
     slowmo: get('opt-slowmo').value,
     sensitivity: Number(get('opt-sensitivity').value),
+    fov: Number(get('opt-fov').value),
   };
 }
 
@@ -62,16 +112,24 @@ let session: OnlineSession | undefined;
 
 const ROOM_RE = /^[A-HJ-NP-Z2-9]{5}$/;
 
+/** A map from the map builder's Play button: /?map=local:<id> (practice only for now). */
+const mapId = /^local:(.+)$/.exec(new URLSearchParams(location.search).get('map') ?? '')?.[1];
+let playMap: MapDoc | undefined;
+try { playMap = mapId ? loadLocalMap(localStorage, mapId) : undefined; } catch { playMap = undefined; }
+
 async function start(): Promise<void> {
   const s = readSettings();
-  try { localStorage.setItem('duoshan.settings', JSON.stringify(s)); } catch { /* ignore */ }
+  try {
+    const prev = JSON.parse(localStorage.getItem('duoshan.settings') ?? '{}') as Record<string, unknown>;
+    localStorage.setItem('duoshan.settings', JSON.stringify({ ...prev, ...s }));
+  } catch { /* ignore */ }
   running?.stop();
   unlockAudio();
   $('menu').classList.add('hidden');
   $('loading').classList.remove('hidden');
 
   const state = createGame({ seed: (Date.now() & 0xffffff) | 1, teamSize: s.teamSize, humans: [LOCAL], ballTypes: ballMix(s.balls, s.teamSize * 2), fullSlow: s.slowmo === 'full',
-    arena: ARENAS.find((a) => a.id === s.arena) ?? ARENAS[0]! });
+    arena: playMap ? toArena(playMap) : ARENAS.find((a) => a.id === s.arena) ?? ARENAS[0]! });
   const brains = new Map<number, BotBrain>();
   for (const p of state.players) if (p.bot) brains.set(p.id, createBrain(p, s.difficulty, state.rng.s + p.id));
 
@@ -79,7 +137,10 @@ async function start(): Promise<void> {
   $('room-share').classList.add('hidden');
   const canvas = $<HTMLCanvasElement>('game');
   const view = await GameView.create(canvas, state, LOCAL, s.quality);
+  view.setFov(s.fov);
+  if (playMap) view.scene.add(buildSigns(playMap));
   input ??= new LocalInput(canvas);
+  input.bindings = loadBindings();
   input.sensitivity = s.sensitivity / 1000;
   input.yaw = state.players[LOCAL]!.yaw;
   hud = new Hud(LOCAL);
@@ -94,6 +155,8 @@ async function start(): Promise<void> {
   let paused = false;
   input.onPauseChange = (p) => {
     paused = p;
+    // The end-of-match screen owns the overlay while it is up.
+    if (!$('endscreen').classList.contains('hidden')) return;
     $('pause').classList.toggle('hidden', !p);
   };
   canvas.onclick = () => { if (!input?.locked) input?.lock(); };
@@ -130,6 +193,11 @@ async function start(): Promise<void> {
         view.stepPhysics(state.dt, state);
         h.onEvents(state, events);
         playEvents(events, LOCAL, state.timeScale);
+        for (const e of events) {
+          if (e.t === 'match_end') {
+            showEndScreen({ state, local: LOCAL, online: false, matchEnd: { winner: e.winner, reason: e.reason }, onPlayAgain: () => void start(), onMenu: quitToMenu });
+          }
+        }
         // Knocked out: once the kill camera ends you're in the bleachers, so face the court.
         if (events.some((e) => e.t === 'ko' && e.player === LOCAL)) {
           input!.yaw = view.seatYaw(state, LOCAL);
@@ -157,7 +225,7 @@ async function start(): Promise<void> {
       const info = view.renderer.info.render;
       perfText = `${Math.round(1000 / avg)} fps · p95 ${p95.toFixed(1)} ms · sim ${simMs.toFixed(2)} ms · ${info.calls} draws · ${state.players.length} players`;
     }
-    h.update(state, dt, perfText, view.thirdPerson);
+    h.update(state, dt, perfText);
   };
   raf = requestAnimationFrame(frame);
 
@@ -176,9 +244,47 @@ async function start(): Promise<void> {
  * frame loop. The referee's snapshots are truth; the local state is only a
  * container they are applied into.
  */
+/**
+ * Draw yourself in the present: the newest referee state for everything about
+ * you, with position, movement and actions (charge, block, pickup) from local
+ * prediction. Also keep the ball you hold in your hand (the drawn snapshot may
+ * be from just before the pickup).
+ */
+function overlaySelf(state: GameState, latest: GameState, predictor: LocalPredictor, myId: number): void {
+  const me = structuredClone(latest.players[myId]!);
+  const p = predictor.player;
+  if (p && me.life !== 'out') {
+    me.pos = { ...p.pos };
+    me.vel = { ...p.vel };
+    me.onGround = p.onGround;
+    me.sprinting = p.sprinting;
+    me.crouching = p.crouching;
+    me.slideT = p.slideT;
+    me.diveT = p.diveT;
+    me.action = structuredClone(p.action);
+    me.held = p.held;
+    // Released, but the referee's throw has not arrived: hold the final aim, ball in hand.
+    if (p.held < 0 && latest.players[myId]!.held >= 0 && predictor.thrownFrom) {
+      me.held = latest.players[myId]!.held;
+      me.action = structuredClone(predictor.thrownFrom);
+    }
+  }
+  state.players[myId] = me;
+  if (me.held >= 0) {
+    const b = state.balls[me.held];
+    if (b) { b.state = 'held'; b.holder = myId; }
+  }
+}
+
+/** Online rooms are 2 per side (4 players) while multiplayer is being tested. */
+const ONLINE_TEAM_SIZE = 2;
+
 async function startOnline(mode: 'create' | 'join'): Promise<void> {
   const s = readSettings();
-  try { localStorage.setItem('duoshan.settings', JSON.stringify(s)); } catch { /* ignore */ }
+  try {
+    const prev = JSON.parse(localStorage.getItem('duoshan.settings') ?? '{}') as Record<string, unknown>;
+    localStorage.setItem('duoshan.settings', JSON.stringify({ ...prev, ...s }));
+  } catch { /* ignore */ }
   const status = (text: string) => { $('online-status').textContent = text; };
   let code = mode === 'join' ? $<HTMLInputElement>('join-code').value.trim().toUpperCase() : '';
   if (mode === 'join' && !ROOM_RE.test(code)) { status('Room codes are 5 letters/digits (no O, I, 1, 0).'); return; }
@@ -191,7 +297,7 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
 
   let roomUrl = '';
   if (mode === 'create') {
-    const res = await fetch('/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ teamSize: s.teamSize }) });
+    const res = await fetch('/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ teamSize: ONLINE_TEAM_SIZE }) });
     const data = await res.json().catch(() => ({})) as { code?: string; url?: string; error?: string };
     if (!res.ok || !data.code || !data.url) { showMenu(); status(`Could not create a room (${data.error ?? res.status}).`); return; }
     code = data.code;
@@ -208,8 +314,18 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
   let h: Hud | undefined;
   let myId = -1;
   let prev: Snap | undefined;
-  let lastSnapAt = performance.now();
   let lastPhase = '';
+  // Newest referee state (prediction context); `state` is what is drawn, a little in the past.
+  let latest: GameState | undefined;
+  const buffer = new SnapBuffer();
+  const predictor = new LocalPredictor();
+  const clock = new CommandClock();
+  // Readout (bottom left): biggest correction in the last half second, input round trip, snapshot delay.
+  const sentAt = new Map<number, number>();
+  let fixMax = 0, inputLag = 0, netT = 0, netText = 'online';
+  let drawn: Snapshot | undefined;
+  // Events wait until the drawn time reaches the tick they happened on.
+  const pendingEvents = new EventQueue<SimEvent>();
   let raf = 0;
   let last = performance.now();
 
@@ -220,6 +336,27 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
   };
   const welcomeTimer = setTimeout(() => { if (!state) fail('Connection timed out.'); }, 10000);
 
+  const handleEvents = (events: SimEvent[]): void => {
+    if (!state || !view || !h) return;
+    for (const e of events) {
+      if (e.t === 'match_end') {
+        showEndScreen({ state: state as GameState, local: myId, online: true, matchEnd: { winner: e.winner, reason: e.reason }, onPlayAgain: () => {}, onMenu: quitToMenu });
+      }
+    }
+    view.onEvents(state, events);
+    h.onEvents(state, events);
+    playEvents(events, myId, state.timeScale);
+    if (events.some((e) => e.t === 'ko' && e.player === myId)) {
+      input!.yaw = view.seatYaw(state, myId);
+      input!.pitch = -0.3;
+    }
+    if (events.some((e) => e.t === 'revive' && e.player === myId) || (state.phase === 'countdown' && lastPhase !== 'countdown')) {
+      input!.yaw = state.players[myId]!.yaw;
+      input!.pitch = 0;
+    }
+    lastPhase = state.phase;
+  };
+
   session = new OnlineSession(code, $<HTMLInputElement>('opt-name').value.trim(), {
     onWelcome: (w: WelcomeMsg) => {
       myId = w.playerId;
@@ -229,13 +366,16 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
         if (p) { p.name = rp.name; p.bot = rp.bot; }
       }
       state = st;
+      latest = createGame({ seed: w.seed, teamSize: w.teamSize, humans: [myId], arena: CLASSIC_GYM });
       void (async () => {
         const canvas = $<HTMLCanvasElement>('game');
         const v = await GameView.create(canvas, st, myId, s.quality);
         if (session?.closed || !state) return; // left while loading
+        v.setFov(s.fov);
         view = v;
         clearTimeout(welcomeTimer);
         input ??= new LocalInput(canvas);
+        input.bindings = loadBindings();
         input.sensitivity = s.sensitivity / 1000;
         input.yaw = st.players[myId]!.yaw;
         h = new Hud(myId);
@@ -244,18 +384,19 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
         $('room-share').innerHTML = `Room <b>${code}</b> · share <a href="${roomUrl}">${roomUrl}</a>`;
         $('room-share').classList.remove('hidden');
         prev = snapPositions(st);
-        lastSnapAt = performance.now();
         $('loading').classList.add('hidden');
         $('hud').classList.remove('hidden');
         const onResize = () => v.resize(window.innerWidth, window.innerHeight);
         onResize();
         window.addEventListener('resize', onResize);
         input.onToggleView = () => { v.thirdPerson = !v.thirdPerson; };
-        input.onPauseChange = (p) => $('pause').classList.toggle('hidden', !p);
+        input.onPauseChange = (p) => {
+          if (!$('endscreen').classList.contains('hidden')) return;
+          $('pause').classList.toggle('hidden', !p);
+        };
         canvas.onclick = () => { if (!input?.locked) input?.lock(); };
         $('resume').onclick = () => input?.lock();
         input.lock();
-        session?.begin(() => input!.sample());
 
         const frame = (now: number) => {
           raf = requestAnimationFrame(frame);
@@ -265,10 +406,31 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
           // Cosmetic physics (ragdolls, trails) run locally; the referee owns game time.
           view.stepPhysics(dt * state.timeScale, state);
           state.time += dt * state.timeScale;
-          const alpha = Math.min(1, (now - lastSnapAt) / (1000 / 30));
-          view.render(state, prev ?? snapPositions(state), alpha, dt * state.timeScale, { yaw: input!.yaw, pitch: input!.pitch });
+          // Your own movement is predicted from the inputs you send; others are drawn from the snapshot buffer.
+          for (const cmd of clock.frame(dt, input!.sample())) {
+            const seq = session?.sendInput(cmd);
+            if (seq === undefined || !latest) continue;
+            predictor.advance(latest, seq, cmd, DT);
+            sentAt.set(seq, now);
+          }
+          const f = buffer.frame(now, dt * 1000);
+          if (f && f.a !== drawn) { applySnapshot(state, f.a); drawn = f.a; }
+          if (drawn) for (const events of pendingEvents.due(drawn.tick)) handleEvents(events);
+          if (latest) overlaySelf(state, latest, predictor, myId);
+          const pred = {
+            local: predictor.displayAt(clock.alpha),
+            players: f ? placePlayers(f) : undefined,
+            balls: f ? placeBalls(f) : undefined,
+          };
+          view.render(state, prev ?? snapPositions(state), 1, dt * state.timeScale, { yaw: input!.yaw, pitch: input!.pitch }, pred);
           document.body.classList.toggle('slowmo', state.timeScale < 0.95);
-          h!.update(state, dt, 'online', view.thirdPerson);
+          netT -= dt;
+          if (netT <= 0) {
+            netT = 0.5;
+            netText = `online · fix ${(fixMax * 100).toFixed(1)} cm · input lag ${Math.round(inputLag)} ms · view delay ${Math.round(buffer.delayMs)} ms`;
+            fixMax = 0;
+          }
+          h!.update(state, dt, netText);
           if (state.phase !== lastPhase) { lastPhase = state.phase; }
         };
         raf = requestAnimationFrame(frame);
@@ -276,27 +438,24 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
       })().catch(() => fail('Could not start the game view.'));
     },
     onSnapshot: (snap) => {
-      if (!state) return; // first frames before the view is up
-      prev = snapPositions(state);
-      applySnapshot(state, snap);
-      lastSnapAt = performance.now();
+      if (!state || !latest) return; // first frames before the view is up
+      buffer.push(snap, performance.now());
+      applySnapshot(latest, snap);
+      const ack = snap.acks.find((a) => a.id === myId);
+      if (ack || !predictor.player) predictor.reconcile(latest, latest.players[myId]!, ack ? ack.seq : -1);
+      if (ack) {
+        fixMax = Math.max(fixMax, predictor.lastCorrection);
+        // Time from sending a command to seeing the referee's answer to it.
+        const t = sentAt.get(ack.seq);
+        if (t !== undefined) inputLag = performance.now() - t;
+        for (const k of sentAt.keys()) { if (k > ack.seq) break; sentAt.delete(k); }
+      }
     },
     onEvents: (events) => {
       if (!state || !view || !h) return;
-      view.onEvents(state, events);
-      h.onEvents(state, events);
-      playEvents(events, myId, state.timeScale);
-      if (events.some((e) => e.t === 'ko' && e.player === myId)) {
-        input!.yaw = view.seatYaw(state, myId);
-        input!.pitch = -0.3;
-      }
-      if (events.some((e) => e.t === 'revive' && e.player === myId) || (state.phase === 'countdown' && lastPhase !== 'countdown')) {
-        input!.yaw = state.players[myId]!.yaw;
-        input!.pitch = 0;
-      }
-      lastPhase = state.phase;
-    },
-    onRoster: (msg) => {
+      // They happened just after the newest snapshot: play them when the drawn time gets there.
+      pendingEvents.push(buffer.newest?.tick ?? 0, events);
+    },    onRoster: (msg) => {
       if (!state) return;
       if (msg.t === 'joined') {
         const p = state.players[msg.player.id];
@@ -315,6 +474,15 @@ async function startOnline(mode: 'create' | 'join'): Promise<void> {
   session.connect();
 }
 
+function quitToMenu(): void {
+  hideEndScreen();
+  running?.stop();
+  running = undefined;
+  session?.close();
+  session = undefined;
+  showMenu();
+}
+
 function showMenu(): void {
   document.exitPointerLock();
   $('pause').classList.add('hidden');
@@ -322,24 +490,32 @@ function showMenu(): void {
   $('menu').classList.remove('hidden');
 }
 
+const fovInput = document.getElementById('opt-fov') as HTMLInputElement;
+fovInput.addEventListener('input', () => { $('fov-val').textContent = `${fovInput.value}°`; });
 restoreSettings();
+buildKeybinds();
 $('play').onclick = () => void start();
 $('online-create').onclick = () => void startOnline('create');
 $('online-join').onclick = () => void startOnline('join');
 $('join-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') void startOnline('join'); });
-$('quit').onclick = () => { running?.stop(); running = undefined; session?.close(); session = undefined; showMenu(); };
+$('quit').onclick = () => { quitToMenu(); };
 // Share link: /r/CODE opens the menu with the code ready to join.
 const shareMatch = /^\/r\/([A-HJ-NP-Z2-9]{5})/.exec(location.pathname);
-if (shareMatch) {
+if (mapId && !playMap) $('online-status').textContent = 'That map was not found in this browser. Save it in the map builder first.';
+if (playMap) {
+  $('online-status').textContent = `Playing your map: ${playMap.name}`;
+  void start();
+} else if (shareMatch) {
   $<HTMLInputElement>('join-code').value = shareMatch[1]!;
   history.replaceState(null, '', '/');
   void startOnline('join');
 }
+const sbKey = () => input?.bindings?.scoreboard ?? 'Tab';
 window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyH') $('help').classList.toggle('hidden');
   // Hold Tab for the scoreboard (§4.9).
-  if (e.code === 'Tab' && hud) { e.preventDefault(); hud.showScoreboard = true; }
+  if (e.code === sbKey() && hud) { e.preventDefault(); hud.showScoreboard = true; }
 });
 window.addEventListener('keyup', (e) => {
-  if (e.code === 'Tab' && hud) hud.showScoreboard = false;
+  if (e.code === sbKey() && hud) hud.showScoreboard = false;
 });

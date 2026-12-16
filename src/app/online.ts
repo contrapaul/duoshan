@@ -1,8 +1,9 @@
 /**
  * Online match session (Phase 2b): one WebSocket to the GameRoom referee.
- * The browser never steps the sim — it sends one input sample per render frame
- * (~60 Hz, Phase 2c) and renders the referee's 30 Hz snapshots into its local
- * state container. Reconnect arrives in Phase 2d.
+ * It sends one command per sim tick (src/net/commands) and receives the referee's 30 Hz
+ * snapshots. The frame loop (main.ts) predicts only your own movement and
+ * draws everything else from a snapshot buffer (src/net). Reconnect arrives
+ * in Phase 2d.
  */
 import { encodeInput, type RoomClientMsg, type RoomServerMsg } from '../net/protocol';
 import { decodeSnapshot, type Snapshot } from '../net/snapshot';
@@ -30,7 +31,6 @@ export interface OnlineCallbacks {
 export class OnlineSession {
   private ws: WebSocket | undefined;
   private seq = 0;
-  private sample: (() => PlayerInput) | undefined;
 
   constructor(readonly code: string, readonly name: string, private cbs: OnlineCallbacks) {}
 
@@ -51,20 +51,17 @@ export class OnlineSession {
     };
   }
 
-  /** Remember the input sampler. Called once the local view is ready. */
-  begin(sample: () => PlayerInput): void {
-    this.sample = sample;
-  }
-
-  /** Send one input sample. Called from the render loop, once per frame (~60 Hz). */
-  sendInput(): void {
+  /** Send one command (one sim tick of input). Returns its seq, for prediction. */
+  sendInput(input: PlayerInput): number | undefined {
     const ws = this.ws;
-    if (!ws || ws.readyState !== WebSocket.OPEN || !this.sample) return;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return undefined;
+    const seq = this.seq++;
     try {
-      ws.send(encodeInput(this.seq++, this.sample()));
+      ws.send(encodeInput(seq, input));
     } catch {
-      /* close handler reports the disconnect */
+      return undefined; /* close handler reports the disconnect */
     }
+    return seq;
   }
 
   closed = false;

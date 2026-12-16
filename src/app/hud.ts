@@ -83,7 +83,6 @@ export class Hud {
       if (e.t === 'block' && e.broke && e.player === this.local) this.hurt = 0.4;
       if (e.t === 'round_start') this.showBanner('DODGE!', 1.2);
       if (e.t === 'round_end') this.showBanner(`${e.winner === state.players[this.local]!.team ? 'Your team' : 'Other team'} wins the round`, 3);
-      if (e.t === 'match_end') this.showBanner(`${e.winner === state.players[this.local]!.team ? 'YOU WIN THE MATCH' : 'Match lost'}`, 3);
     }
     if (this.feed.length > FEED_MAX) this.feed.splice(0, this.feed.length - FEED_MAX);
   }
@@ -91,10 +90,16 @@ export class Hud {
   private showFlash(text: string): void { this.flash = { text, t: 1.0 }; }
   private showBanner(text: string, t: number): void { this.banner = { text, t }; }
 
-  update(state: GameState, dt: number, perf: string, thirdPerson: boolean): void {
+  update(state: GameState, dt: number, perf: string): void {
     const me = state.players[this.local]!;
     const myTeam = me.team;
-    $('score').innerHTML = `<span class="mate">YOUR TEAM ${state.score[myTeam]}</span> — <span class="foe">${state.score[1 - myTeam]} OPPONENTS</span><small>Round ${state.round} · first to 4</small>`;
+    // Match clock at top centre, with OVERTIME / SUDDEN DEATH under it (§5.1).
+    const clock = $('clock');
+    const total = Math.max(0, Math.ceil(state.matchClock));
+    clock.innerHTML = `<span class="time">${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}</span>`
+      + (state.suddenDeath ? '<small class="sd">SUDDEN DEATH</small>' : state.roundT >= 150 ? '<small>OVERTIME</small>' : '');
+    clock.classList.toggle('sd', state.suddenDeath);
+    $('score').innerHTML = `<span class="mate">YOUR TEAM ${state.score[myTeam]}</span> - <span class="foe">${state.score[1 - myTeam]} OPPONENTS</span><small>Round ${state.round} · first to 4</small>`;
     const dots = (team: 0 | 1) => state.players.filter((p) => p.team === team)
       .map((p) => `<span class="dot ${p.life === 'out' && p.reviveT <= 0 ? 'out' : ''}"></span>`).join('');
     $('alive').innerHTML = `<div class="mate">${dots(myTeam)}</div><div class="foe">${dots((1 - myTeam) as 0 | 1)}</div>`;
@@ -106,7 +111,7 @@ export class Hud {
     else if (me.life === 'out' && state.phase === 'play') {
       const queue = state.players.filter((q) => q.team === myTeam && q.life === 'out' && q.reviveT <= 0).sort((a, b) => a.outOrder - b.outOrder);
       const pos = queue.indexOf(me) + 1;
-      banner = me.reviveT > 0 ? 'Coming back in…' : `You're out · #${pos} to return when a teammate catches · watching from the bleachers (V: 1st/3rd person)`;
+      banner = me.reviveT > 0 ? 'Coming back in…' : `You're out · #${pos} in line`;
     }
     const b = $('banner');
     b.textContent = banner;
@@ -142,7 +147,7 @@ export class Hud {
     const ball = me.held >= 0 ? state.balls[me.held] : undefined;
     const held = $('held');
     const shield = me.action.kind === 'block' ? ' · SHIELD UP' : '';
-    held.textContent = ball ? `${ball.type.toUpperCase()} BALL${shield}` : me.life === 'active' ? 'empty hands: click or E to catch' : '';
+    held.textContent = ball ? `${ball.type.toUpperCase()} BALL${shield}` : '';
     held.className = ball ? `ball-${ball.type}` : '';
     const ring = $('charge');
     if (me.action.kind === 'aim' && ball) {
@@ -156,7 +161,7 @@ export class Hud {
     }
     $('crosshair').classList.toggle('catching', me.action.kind === 'catch');
     $('crosshair').classList.toggle('blocking', me.action.kind === 'block');
-    $('perf').textContent = `${perf} · ${thirdPerson ? '3rd' : '1st'} person (V)`;
+    $('perf').textContent = perf;
     // Slow motion and target status.
     const slow = state.fullSlow ? 'FULL SLOW MOTION' : state.slowT > 0 ? `SLOW-MO ${state.slowT.toFixed(1)}s` : '';
     const target = state.target ? `🎯 TARGET above the centerline · ${Math.ceil(state.target.t)}s · +100 Dodgecoins` : '';

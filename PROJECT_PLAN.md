@@ -1,6 +1,7 @@
 # Duǒshǎn 躲闪 — Elite Dodgeball
 ## Detailed Project Plan
 
+> **v0.7, 2026-11-30:** the owner's new requests: a map builder (the owner and students build every arena, including spawn points and wall-sign images), a skin painter with skins unlocked through play, a dive with tumble recovery, a player model upgrade, an experimental "publish map" feature for logged-in users, and a swarm build on the DGX Spark and two V100s. See "Plan change 2026-11-30" in §15.2 and the new questions in §17.5.
 > **Status:** Draft v0.6, 2026-09-28. v0.6 adds the **Playtest 2 changes** (§4.9), which the next build implements. v0.5 added the Playtest 1 changes (§4.8, built). The Phase 0 tech demo is built (see the Phase 0 status in §15.2). v0.3 removed voice chat, confirmed `duoshan.contrapaul.com`, and explained cost units and bandwidth (§13.9).
 > Draft v0.2, 2026-09-26. Built from `plans.md`.
 > **v0.2 changes (owner answers):**
@@ -112,6 +113,7 @@ All units are metres, seconds, and kilograms. Values marked ◆ are tuning start
 | Sprint | Shift (hold) | Uses stamina |
 | Jump | Space | Short hop (when A/D are not held) |
 | Sidestep dash | A or D + Space | Short sideways burst (§4.2). Replaces jumping while strafing. |
+| Tumble dodge | F + any direction | Dive and roll (§4.2) |
 | Crouch / duck | C (hold) | **Not Ctrl.** Ctrl+W closes the browser tab and can't be intercepted outside fullscreen Keyboard Lock. |
 | Slide | Crouch while sprinting | |
 | Pick up / Catch / Throw | Left mouse | Context-sensitive (§4.3) |
@@ -130,13 +132,14 @@ All keys are rebindable. The game uses Pointer Lock for mouse look and offers op
 
 | State | Behaviour ◆ |
 |---|---|
-| Run | 4.5 m/s |
-| Sprint | 7.0 m/s. Stamina lasts 3.0 s from full. Regeneration starts after 1.0 s and refills fully in 4.0 s. |
+| Run | 5.0 m/s |
+| Sprint | 7.0 m/s, built up from run speed over about 0.25 s. Stamina lasts 3.0 s from full. Regeneration starts after 1.0 s and refills fully in 4.0 s. |
 | Crouch walk | 2.2 m/s. Hitbox height drops to about 60%. |
 | Jump | About 0.6 m apex. No double jump. Air control 30%. |
 | Slide | Needs ≥ 80% sprint speed. Starts at 8.0 m/s, decays over 0.8 s. Hitbox is low. Cooldown 1.0 s. Costs 0.5 s of stamina. |
 | **Sidestep dash** | Space while holding A or D, on the ground. Moves **~2.5 m sideways over 0.2 s** (relative to the view), then returns to normal speed. Cooldown 0.8 s. Costs 0.4 s of stamina. Diagonals (W+D+Space) dash straight sideways **[DECISION]**. With too little stamina, Space does a normal jump. You can throw, catch, and block during a dash. Not available while sliding, crouching, or airborne. |
 | Tripped | Ragdoll for 1.2–2.0 s (depends on the cause), then a get-up animation of 0.6 s. The player cannot act during either. |
+| **Tumble dodge** (owner 2026-11-30, built 2026-12-10) | F, in the held direction (forward if none). Dive, then roll back to your feet: **about 4.5 m over 0.75 s**, no steering. You can still be hit, but the hitbox drops to 0.9 m. A held ball stays held; a wind-up is cancelled; no throwing, catching, blocking or picking up until you are up. Costs 0.8 s of stamina, cooldown 1.0 s. Not from block stance, a slide, a sidestep dash or the air. Crossing the centerline still knocks you out. Starting rules by the lead, awaiting playtest (§17.5 Q-M2). |
 
 **Trip triggers:**
 - Sprinting into a wall head-on (angle within about 30° of the wall normal, speed ≥ 6 m/s).
@@ -152,10 +155,11 @@ A player holds **at most one ball** **[DECISION]**. The left mouse button is con
 
 | Hands | Input | Result |
 |---|---|---|
+| Empty | Walk over a loose ball (within 0.6 m) | **Pick up** (0.15 s), no button (owner, 2026-12-10) |
 | Empty | Tap LMB **or E**, targeting a ball on the ground within 1.6 m | **Pick up** (0.15 s) |
 | Empty | Press and hold LMB **or E** with no ball in reach | **Catch stance** (§4.3.2) |
 | Holding | Tap LMB | **Quick throw.** Wind-up, then release (§4.3.1). |
-| Holding | Hold LMB (up to 1.2 s), release | **Aimed throw.** Spread shrinks as the hold lengthens. |
+| Holding | Hold LMB (up to 0.6 s), release | **Aimed throw.** Spread shrinks as the hold lengthens. |
 | Holding | **Hold** RMB | **Block stance**: the ball is held out in front as a physical shield (§4.3.3) |
 | Holding | E | Nothing |
 | Empty | RMB | Nothing, plus a "need a ball to block" hint the first few times |
@@ -166,7 +170,7 @@ Throwing, catching, and blocking work in every movement state (run, sprint, crou
 
 #### 4.3.1 Throwing
 - **Wind-up** ◆: Standard 0.25 s, Speed 0.25 s, Heavy **0.65 s** (longer than before, balancing its extra range per Playtest 1). Other players can see the wind-up animation. That tell is part of the skill.
-- **Aim charge:** holding LMB after the wind-up for up to 1.2 s shrinks the spread cone linearly from "quick" to "aimed" (it never reaches zero, per spec). Releasing before the wind-up finishes queues the throw at the end of the wind-up.
+- **Aim charge:** holding LMB after the wind-up, up to 0.6 s in all (halved with the wind-ups on 2026-12-10, owner), shrinks the spread cone linearly from "quick" to "aimed" (it never reaches zero, per spec). Releasing before the wind-up finishes queues the throw at the end of the wind-up.
 - **Spread cone** (half-angle) ◆: Standard quick 4.0° → aimed 1.2°. Speed quick 6.0° → aimed 0.6° (plus up to +15% speed when aimed). Heavy quick 3.0° → aimed 1.5°.
 - **Inherited velocity:** the ball inherits 50% of the thrower's horizontal velocity. Sprint-throws are stronger but less controlled.
 - **Throw origin:** hand position. Aim comes from the camera ray, corrected so that third-person camera offset doesn't let players throw from behind cover they can't see around. The server raycasts from the character's eyes.
@@ -435,6 +439,8 @@ A lightweight profile covers: display name, level (derived from lifetime score, 
 
 ## 7. Arenas
 
+> **Change, 2026-11-30 (owner):** arenas are no longer built by the development work. The owner builds them, and students can too, in the **map builder** (see "Plan change 2026-11-30" in §15.2). Full Court and Classic Gym become map files. §7.2 to §7.4 stay as ideas for the owner to build. Their engine features (Hypergym's moving centerline, Neighborhood's server-simulated inflatables) become map builder features later, or are dropped **[DECISION]**, §17.5 Q-M6.
+
 Every arena ships with **authoring metadata** (§14.3): play bounds, team zones, the centerline definition (static or dynamic), ball spawn points, player spawn points, banner slots, out-of-bounds volumes, camera-blocker volumes, and a minimap.
 
 ### 7.1 Classic Gym (first arena, used for all prototyping)
@@ -662,6 +668,8 @@ Role-gated pages at `/admin`, served by the same Worker.
 - **Hitboxes:** simplified gameplay capsules (head, torso, legs) that are **independent of the uniform**. Cosmetics can't change hitboxes.
 
 ### 11.3 Uniform (skin) authoring pipeline for the owner
+> **Change, 2026-11-30 (owner):** the player models get a further upgrade, and an in-browser **skin painter** replaces the MagicaVoxel template, validator and guide below. The owner paints skins that students unlock through play. The skin format (flat painted faces per body part, or coloured voxels) is open: §17.5 Q-M3. The model upgrade waits on that answer. The rules below on skin tone, hitboxes and team outlines still apply.
+
 - Uniforms are **palette + texture swaps on the shared voxel rig**, plus optional small accessory meshes (headband, cap, wristbands) that attach to the head or hands.
 - The project supplies:
   - a **MagicaVoxel template** with one layer per body segment, locked dimensions, and a named palette
@@ -1145,7 +1153,8 @@ export const speedBall: BallDef = {
 
 - **Slice 2a — done:** `GameRoom` Durable Object referee (60 Hz tick, 30 Hz binary snapshots, JSON events, bot fill on leave) + `Directory` DO (room codes, D1-free SQLite status table, heartbeats) + HTTP/WS routes (`POST/GET /api/rooms`, `/rt/room`, share URLs `/r/CODE`). Verified end-to-end with `tools/room-check.mjs` (2 players, balanced teams, snapshot/event flow, roster, leave → bot fill, directory 0 players).
 - **Slice 2b — done:** client join flow — name field, CREATE ROOM / JOIN-by-code panel, share link in the pause overlay, snapshot-authoritative rendering (no local sim online; the snapshot codec was extended with HUD/render fields and pinned little-endian), `/r/CODE` share links serve the app and auto-join. Verified with `npm run check` (52 tests) plus a headless-browser smoke of the full create → play → share → quit → join flow.
-- **Next — slice 2c (netcode feel), planned 2026-10-21.** Goal: at the observed latencies (68 ms median RTT, 364 ms spikes), the local player feels instant, balls don't stutter, and a catch you saw connect actually counts. Four parts, in order:
+- **Slice 2c status (2026-11-30):** the code for all four parts below appears to have landed in commit `f05c90e` ("Tuning", 2026-10-23): ball and player velocity in the snapshot, the catch and block rewind (`HANDLING.catchRewindTicks`), 60 Hz input send, and local player rendering changes. It has not been verified: no recorded `npm run check`, `room-check`, headless smoke or 2-player playtest. Verifying it is the first lead task.
+- **Slice 2c (netcode feel), planned 2026-10-21.** Goal: at the observed latencies (68 ms median RTT, 364 ms spikes), the local player feels instant, balls don't stutter, and a catch you saw connect actually counts. Four parts, in order:
   1. **C3 — forward-predicted balls.** Add ball velocity to the snapshot codec (3 × i16 in cm/s per ball, little-endian; 8-byte ball block → 14 bytes, snapshot ≈ 685 → ≈ 733 B at 8v8). The client renders each live ball at `pos + vel × Δt` (plus gravity on y, which the client already knows) for the time since the snapshot, instead of interpolating the last 33 ms. At 12 m/s a speed ball moves ~40 cm per snapshot today — the single worst visual artifact. Unit: codec round-trip. The ball snaps to server position on every new snapshot; a ≤33 ms bounce correction is invisible.
   2. **C4 — 60 Hz input send.** The client currently batches inputs at 30 Hz, adding up to 33 ms of input quantization on top of the ~34 ms one-way trip. Send a 12-byte input packet every animation frame instead (~720 B/s up — negligible). Server already applies the latest input each 60 Hz tick, so no server change.
   3. **C1 — local player rendered without interpolation delay.** Other players keep the prev→snap interpolation; the local player is rendered from the latest snapshot extrapolated by the local input (run/sprint speed toward the input direction, gravity on y) for the time since that snapshot. This removes 0–33 ms of perceived input latency with a few lines instead of a full prediction stack. **Explicit non-goal:** full client-side prediction with sim-replay reconciliation — revisit only if the owner still feels lag after this. Mitigation for snapshot corrections: corrections are a few cm at 33 ms cadence; if a correction ever exceeds ~0.5 m (desync), snap hard and log it.
@@ -1160,6 +1169,55 @@ export const speedBall: BallDef = {
 
 **Exit criteria:** an 8v8 playtest (with bots filling in) at school feels fair, and there are no "I caught it on my screen" complaints above a small threshold. DO tick CPU p99 stays under 4 ms per room.
 - **Local Host mode is not built in this phase:** spike S2 measured a 68 ms median from Shenzhen (§13.10, row 1).
+
+#### Plan change 2026-11-30: map builder, skin painter, dive, swarm build
+
+The owner's requests on 2026-11-30, and how the work is split. The build runs as a swarm: Claude as lead, Inkling builders on the DGX Spark, and Inkling reviewers on the two V100s (owner approved all V100 use on 2026-11-30). The method, numbers and lessons are in `~/Documents/INKLING.md`; the runner is `~/Documents/GitHub/swarm`.
+
+**What the owner asked for**
+1. **Map builder.** The owner builds the maps, sets spawn points, and places images on signs on the walls. Arena generation moves to the builder (§7), so the owner or students build every arena.
+2. **Dive and tumble.** Improved movement, including a dive to dodge, then a tumble to recover (§4.2).
+3. **Player model upgrade** (§11.2).
+4. **Skin painter.** The owner paints skins that students unlock through play (§11.3).
+5. **Publish maps (experiment).** Logged-in students design maps and share them with others.
+
+**Reuse.** The dart repo (`~/Documents/GitHub/dart`, `src/editor/`, about 11,500 lines, the owner's own code) already has a proven in-browser editor: one undo list over a pure document (`doc.ts`), a fly camera, move/turn/resize handles, markers for spawn points and the start, local save/export/import, image upload scaled to a cap and kept inside the level file as data URLs (`textures-editor.ts`), and a quick playtest from the editor. DuoShan's maps are far simpler (the referee only knows axis-aligned boxes, the floor and the centerline, `src/sim/arena.ts`), so DuoShan gets a **slim editor of its own that reuses dart's patterns and modules**, not a straight port (owner, 2026-11-30, Q-M1).
+
+**Step 1: lead prep (Claude, before any builder starts)**
+- Verify slice 2c (status above) and record the result.
+- Add `AGENTS.md`, run `swarm init`, set `.swarm/preflight.sh` to `npm run check`, write `.swarm/ownership`, and commit both swarm files.
+- Split `src/sim/game.ts` (about 1,000 lines) into modules (movement, ball handling, rounds and rules, scoring) so builders own separate files. Freeze `src/sim/types.ts`, the snapshot codec and the input codec as contracts.
+- **Map format** in `src/sim`, validated on save, on import and when a room starts: boxes (wall, obstacle, bleacher, stage), court size and centerline, spawn points per team, bleacher seats, and sign slots with an image reference. The referee reads only the collision part; images are render-only. Size caps on boxes and images.
+- **Skin format** (after Q-M3 is answered), with skin tone as its own channel and hitboxes unchanged by any skin.
+- Turn Full Court and Classic Gym into map files, so built-in and authored maps load the same way.
+- Make the Spark's vLLM container restart after a reboot.
+
+**Step 2: swarm round 1 (Spark builders, V100 reviewers)**
+- **Map builder** (`editor.html`), one builder per area of files: the editor document and undo (from dart's `doc.ts`); the view, fly camera and handles; inspectors plus spawn and seat markers; signs (image upload, scaling, stored in the map file, as dart does). The lead wires "play this map" into practice mode and into room creation.
+- **Skin painter** page: paint on the 15-part rig with a turntable preview and the skin-tone channel; save and export locally first.
+- **Rules:** match clock, round overtime with a shrinking court, sudden death, the return queue (Phase 3).
+- **UI:** end-of-match screen and settings (FOV, keybinds, graphics presets), using the swarm's `browser` profile so the builder screenshots its own page.
+- **Tools:** load-test harness and capacity measurement (DO tick p99 under 4 ms); practice mode moved into a Web Worker.
+- **Reviewers (V100s):** one to four long-lived reviewers read each new builder commit, run preflight, and write findings into `docs/requests/<role>.md`.
+
+**Step 3: lead-owned work** (Inkling has stalled on this kind of maths before, per `INKLING.md`)
+- **Dive and tumble** in the shared sim (state machine, hitbox, stamina, ball rules), plus how the animation hands over to the ragdoll. Builders can do the poses afterwards from exact numbers. Needs Q-M2.
+- **Player model upgrade**, after Q-M3. The owner sets the direction; a builder implements it.
+- Slice 2d (reconnect and join-in-progress), all netcode and prediction, and the snapshot format.
+
+**Step 4: after accounts (Phase 4)**
+- **Skin unlocks through play:** Dodgecoins ledger and an unlock table (Q-M5). A local-only version can come earlier as a test.
+- **Publish maps:** shared storage (R2 for files, D1 for the index), a gallery, and an approval queue run by the owner or a moderator. Student-uploaded sign images and map names reach other children, so moderation is part of this feature, not an add-on (Q-M4). Because publishing needs accounts, Phase 4 probably moves ahead of the Phase 3 polish **[DECISION]**.
+
+**Stays with the owner:** uniforms and skins, map themes, Code of Conduct wording, audio, names. Builders leave a `[Paul]` placeholder.
+
+**Round 1 as run (2026-11-30, lead decisions):**
+- Slice 2c verified, with one fix: commit `f05c90e` had dropped the 30 Hz input timer without calling the new per-frame `sendInput()`, so online players sent no input. Fixed in `f08b0f1` (inputs per frame, local player and live balls drawn ahead of the snapshot in `src/net/predict.ts`), with tests for the prediction and the catch rewind. `room-check` passes.
+- `game.ts` was **not** split. Only the rules role writes the sim this round, so the ownership map does the job a split would have done. Split later if two roles need the sim at once.
+- The map format is frozen in `src/sim/map.ts`: an `ArenaDef` plus spawn points, signs and inline images (png, jpeg or webp data URLs, nothing fetched), with caps. Maps may set spawn points; round starts and revives use them. Built-in arenas stay as TypeScript and open in the builder as copies.
+- New `GameState` fields for the rules role: `matchClock`, `roundT`, `backLine`, `suddenDeath`; `match_end` carries a reason.
+- Overtime numbers (the plan gave only the 2:30 start): the back boundary moves in 0.1 m per game second, down to 3 m from the centerline. A player behind it is pushed forward, not knocked out.
+- Roles on the Spark: `editor` (map builder page), `signs` (sign meshes and picture scaling), `rules` (clock, overtime, sudden death, snapshot fields), `ui` (end-of-match screen, clock in the HUD, field of view, key bindings), `loadtest` (`tools/loadtest.mjs`). The V100s review each branch before it is merged. Skins and the dive wait for Q-M2 and Q-M3.
 
 #### Phase 3: Classic Complete → **ALPHA** (Weeks 13–16)
 **Goal:** a complete Classic match loop, playable by students.
@@ -1181,6 +1239,7 @@ export const speedBall: BallDef = {
 - Privacy policy and CoC published (final wording by the owner).
 
 #### Phase 5: Arenas and Ultimate → **BETA** (Weeks 22–27)
+> **Change, 2026-11-30:** the arenas below are built by the owner (or students) in the map builder, not by the development work. What remains here is any engine support they need (Q-M6), Ultimate mode, and the balance pass.
 - Hypergym with the dynamic centerline and obstacles.
 - Neighborhood with server-simulated inflatables.
 - City Block and the **Ultimate** mode (Brawl + Last Stand).
@@ -1335,6 +1394,16 @@ Priority **A** = needed before or during Phase 0. **B** = needed before the phas
 | Q-C4 | C | What is the music direction: none in matches, lobby music only, or full soundtrack? | Lobby/menu music, light in-match stings |
 | Q-C5 | C | Is there a fictional default sponsor brand for empty banner slots? | "DuoShan Sports Drinks™" (placeholder) |
 
+### 17.5 Map builder, skins and movement (2026-11-30)
+| ID | Pri | Question | Proposed default |
+|---|---|---|---|
+| Q-M1 | ✅ | Map builder: **a slim DuoShan editor that reuses dart's modules** (owner, 2026-11-30), not the full dart editor ported and trimmed. | Answered |
+| Q-M2 | A | Dive: which key? Can you be hit mid-dive, and does the hitbox shrink? Can you hold or throw a ball while diving? Stamina cost and cooldown? Does the tumble leave you open, like a short trip? | Built 2026-12-10 with the rules in §4.2 (numbers in `PLAYER.dive*`); owner to confirm after a playtest |
+| Q-M3 | A | Skin format: flat painted faces on each body part (pixel texture, simple), or coloured voxels (richer, heavier)? The model upgrade depends on this. | None proposed yet |
+| Q-M4 | B | Sign images: can students upload their own, or only pick from a set the owner approves? | Owner-approved set, until moderation exists |
+| Q-M5 | B | What unlocks a skin: Dodgecoins, matches played, achievements? | None proposed yet |
+| Q-M6 | B | Hypergym's moving centerline and Neighborhood's inflatables: build them as map builder features, or drop them? | Decide after the map builder ships |
+
 ---
 
 ## 18. Appendices
@@ -1344,23 +1413,24 @@ Priority **A** = needed before or during Phase 0. **B** = needed before the phas
 | Parameter | Value |
 |---|---|
 | **Player** | |
-| Run speed | 4.5 m/s |
+| Run speed | 5.0 m/s |
 | Sprint speed | 7.0 m/s |
 | Sprint stamina | 3.0 s; regen delay 1.0 s; full regen 4.0 s |
 | Crouch speed | 2.2 m/s |
 | Jump apex | 0.6 m |
 | Slide | 8.0 m/s start, 0.8 s, cooldown 1.0 s |
 | Sidestep dash | ~2.5 m over 0.2 s, cooldown 0.8 s, 0.4 s stamina |
+| Tumble dodge | ~4.5 m over 0.75 s, hitbox 0.9 m, cooldown 1.0 s, 0.8 s stamina |
 | Trip duration | 1.2–2.0 s + 0.6 s get-up |
 | Collision trip threshold | 6 m/s relative speed |
 | Wall trip threshold | a real sprint (not dash, slide or shove) at ≥ 6 m/s, within 30° of the wall normal |
 | Trip immunity after getting up | 2 s |
 | **Ball handling** | |
-| Pickup range / time | 1.6 m / 0.15 s |
+| Pickup range / time | 1.6 m / 0.15 s; walking over a ball: 0.6 m, no button |
 | Throw wind-up (Std/Spd/Hvy) | 0.25 / 0.25 / 0.65 s |
 | Ball diameter (Std/Spd/Hvy) | 0.30 / 0.27 / 0.34 m |
 | Heavy throw speed | 13.5 m/s (range ~11.5 m) |
-| Max aim charge | 1.2 s |
+| Max aim charge | 0.6 s, wind-up included (wind-up 0.125 s, heavy 0.325 s) |
 | Catch window / cooldown | 0.35 s / 0.5 s |
 | Catch volume / view cone | 0.7 m / 35° (Speed ball: 0.6 m / 30°) |
 | Block | Physics shield while RMB held; raise time 0.10 s (Std/Spd) / 0.25 s (Hvy); shield 0.45 m in front of chest; walk speed while raised |

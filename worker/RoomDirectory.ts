@@ -37,7 +37,7 @@ export class RoomDirectory extends DurableObject {
     if (!msg) return Response.json({ error: 'expected JSON' }, { status: 400 });
 
     if (msg.t === 'create') {
-      const teamSize = [3, 5, 8].includes(msg.teamSize ?? 0) ? (msg.teamSize as number) : 3;
+      const teamSize = [2, 3, 5, 8].includes(msg.teamSize ?? 0) ? (msg.teamSize as number) : 2;
       const db = this.db0;
       const rng: Rng = { s: crypto.getRandomValues(new Uint32Array(1))[0]! | 1 };
       // A fresh room almost always gets the first code; retries only on a (rare) collision.

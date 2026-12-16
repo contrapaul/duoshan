@@ -54,16 +54,48 @@ export function encodeInput(seq: number, input: PlayerInput): ArrayBuffer {
   v.setInt16(9, Math.round(Math.max(-1.6, Math.min(1.6, input.pitch)) * 1000), true);
   v.setUint8(11,
     (input.sprint ? 1 : 0) | (input.crouch ? 2 : 0) | (input.jump ? 4 : 0) |
-    (input.primary ? 8 : 0) | (input.secondary ? 16 : 0) | (input.use ? 32 : 0));
+    (input.primary ? 8 : 0) | (input.secondary ? 16 : 0) | (input.use ? 32 : 0) | (input.dodge ? 64 : 0));
   return buf;
 }
 
+/**
+ * Button presses seen in any input packet since the last referee tick. A click
+ * that starts and ends between two ticks (packets arrive in bursts) would
+ * otherwise never be seen, so the tick sees it as held for that one tick.
+ */
+export interface Latched { primary: boolean; secondary: boolean; use: boolean; jump: boolean; dodge: boolean }
+
+export const NO_LATCH: Latched = { primary: false, secondary: false, use: false, jump: false, dodge: false };
+
+export function latch(l: Latched, input: PlayerInput): Latched {
+  return {
+    primary: l.primary || input.primary,
+    secondary: l.secondary || input.secondary,
+    use: l.use || input.use,
+    jump: l.jump || input.jump,
+    dodge: l.dodge || input.dodge,
+  };
+}
+
+/** The input a tick applies: the newest packet, with any press since the last tick held down. */
+export function withLatched(input: PlayerInput, l: Latched): PlayerInput {
+  return {
+    ...input,
+    primary: input.primary || l.primary,
+    secondary: input.secondary || l.secondary,
+    use: input.use || l.use,
+    jump: input.jump || l.jump,
+    dodge: input.dodge || l.dodge,
+  };
+}
+
 export function decodeInput(buf: ArrayBuffer | Uint8Array): { seq: number; input: PlayerInput } {
-  // Runtimes deliver binary WS data as either an ArrayBuffer (production)
-  // or a Uint8Array (miniflare local) — normalize to a DataView.
-  const v = buf instanceof ArrayBuffer
-    ? new DataView(buf)
-    : new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  // Runtimes deliver binary WS data as either an ArrayBuffer or a Uint8Array,
+  // and local wrangler's ArrayBuffer comes from another realm, so
+  // `instanceof ArrayBuffer` cannot tell them apart: ask for a view instead.
+  const v = ArrayBuffer.isView(buf)
+    ? new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
+    : new DataView(buf);
   const seq = v.getUint32(1, true);
   return {
     seq,
@@ -78,6 +110,7 @@ export function decodeInput(buf: ArrayBuffer | Uint8Array): { seq: number; input
       primary: !!(v.getUint8(11) & 8),
       secondary: !!(v.getUint8(11) & 16),
       use: !!(v.getUint8(11) & 32),
+      dodge: !!(v.getUint8(11) & 64),
     },
   };
 }

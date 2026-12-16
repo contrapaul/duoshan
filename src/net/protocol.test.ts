@@ -1,7 +1,9 @@
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import type { Rng } from '../sim/rng';
 import type { PlayerInput } from '../sim/types';
-import { cleanName, decodeInput, encodeInput, generateRoomCode, guestName } from './protocol';
+import { NO_INPUT } from '../sim/types';
+import { cleanName, decodeInput, encodeInput, generateRoomCode, guestName, latch, NO_LATCH, withLatched } from './protocol';
 
 const rng = (s: number): Rng => ({ s });
 
@@ -44,7 +46,7 @@ describe('guest names', () => {
 describe('binary input codec', () => {
   const input = (over: Partial<PlayerInput>): PlayerInput => ({
     moveX: 0, moveZ: 0, yaw: 0, pitch: 0,
-    sprint: false, crouch: false, jump: false, primary: false, secondary: false, use: false,
+    sprint: false, crouch: false, jump: false, primary: false, secondary: false, use: false, dodge: false,
     ...over,
   });
 
@@ -74,5 +76,33 @@ describe('binary input codec', () => {
     expect(out.moveX).toBe(1);
     expect(out.moveZ).toBe(-1);
     expect(out.pitch).toBeLessThanOrEqual(1.6);
+  });
+
+  it('decodes a buffer from another realm (local wrangler hands these over)', () => {
+    const bytes = new Uint8Array(encodeInput(42, input({ moveX: 1 })));
+    const foreign = runInNewContext('new ArrayBuffer(12)') as ArrayBuffer;
+    new Uint8Array(foreign).set(bytes);
+    const { seq, input: out } = decodeInput(foreign);
+    expect(seq).toBe(42);
+    expect(out.moveX).toBe(1);
+  });
+});
+
+describe('press latching', () => {
+  it('a click that starts and ends between two ticks is held for one tick', () => {
+    let l = NO_LATCH;
+    l = latch(l, { ...NO_INPUT, primary: true }); // press packet
+    const newest = { ...NO_INPUT, primary: false }; // release packet, same burst
+    l = latch(l, newest);
+    expect(withLatched(newest, l).primary).toBe(true);
+    // Next tick: latch cleared, the release is seen.
+    expect(withLatched(newest, NO_LATCH).primary).toBe(false);
+  });
+  it('keeps movement and look from the newest packet', () => {
+    const newest = { ...NO_INPUT, moveX: 1, yaw: 2 };
+    const out = withLatched(newest, latch(NO_LATCH, { ...NO_INPUT, use: true }));
+    expect(out.moveX).toBe(1);
+    expect(out.yaw).toBe(2);
+    expect(out.use).toBe(true);
   });
 });
