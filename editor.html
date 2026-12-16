@@ -9,7 +9,7 @@
 <div id="app">
   <header id="topbar">
     <span class="title">DuoShan Map Builder</span>
-    <button id="btn-new">New</button>
+    <button id="btn-new" title="Start again from bare ground">New</button>
     <button id="btn-open">Open</button>
     <button id="btn-save">Save</button>
     <button id="btn-export">Export</button>
@@ -19,28 +19,38 @@
     <button id="btn-play">Play</button>
     <button id="btn-help">Help</button>
     <span class="spacer"></span>
-    <button id="btn-undo" title="Undo (Ctrl+Z)">Undo</button>
-    <button id="btn-redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
-    <button id="btn-snap" title="Snap to grid">Snap: on</button>
-    <button id="btn-delete" title="Delete selection (Del)">Delete</button>
+    <button id="btn-move" title="Move with the arrows (1)">Move</button>
+    <button id="btn-resize" title="Pull a box's faces (2)">Resize</button>
+    <button id="btn-snap" title="Snap to the 0.25 m grid (G)">Snap: on</button>
+    <button id="btn-undo" title="Undo (Ctrl or Cmd+Z)">Undo</button>
+    <button id="btn-redo" title="Redo (Ctrl or Cmd+Shift+Z)">Redo</button>
+    <button id="btn-problems" title="Things that will play badly">Problems</button>
     <span id="counts" class="counts"></span>
-    <span id="status" class="status"></span>
+    <span id="status" class="status" role="status"></span>
   </header>
   <div id="main">
     <aside id="palette">
-      <h2>Palette</h2>
-      <div class="pal-group">Box</div>
-      <button data-kind="wall">Wall</button>
-      <button data-kind="obstacle">Obstacle</button>
-      <button data-kind="bleacher">Bleachers</button>
-      <button data-kind="stage">Stage</button>
-      <div class="pal-group">Spawn</div>
-      <button data-spawn="0" class="spawn blue">Blue spawn</button>
-      <button data-spawn="1" class="spawn red">Red spawn</button>
-      <div class="pal-group">Sign</div>
-      <button id="pal-sign">Sign</button>
+      <div class="pal-group">Build</div>
+      <button data-tool="wall">Wall</button>
+      <button data-tool="obstacle">Block</button>
+      <button data-tool="stage">Platform</button>
+      <button data-tool="stairs">Stairs</button>
+      <button data-tool="bleacher">Bleachers</button>
+      <div class="pal-group">Players</div>
+      <button data-tool="spawn0" class="blue">Blue spawn</button>
+      <button data-tool="spawn1" class="red">Red spawn</button>
+      <button data-tool="spawn2" class="any">Anyone spawn</button>
+      <div class="pal-group">Game</div>
+      <button data-tool="ball" class="ball">Ball start</button>
+      <button data-tool="flag0" class="blue">Blue flag</button>
+      <button data-tool="flag1" class="red">Red flag</button>
+      <div class="pal-group">Look</div>
+      <button data-tool="sign">Sign</button>
     </aside>
-    <canvas id="view"></canvas>
+    <div id="stage">
+      <canvas id="view"></canvas>
+      <div id="hint" class="hidden"></div>
+    </div>
     <aside id="inspector">
       <h2 id="inspector-title">Map</h2>
       <div id="inspector-body"></div>

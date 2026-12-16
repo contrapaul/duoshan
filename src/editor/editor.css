@@ -13,19 +13,33 @@ html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; backgr
 .status { color: #9fb0c0; font-size: 0.8rem; min-width: 8em; text-align: right; }
 #main { flex: 1; display: flex; min-height: 0; }
 #palette, #inspector { flex: 0 0 auto; }
-#view { flex: 1; min-width: 0; }
+#stage { flex: 1; min-width: 0; position: relative; }
 #palette { width: 150px; background: #14181d; border-right: 1px solid #2a313a; padding: 0.5rem; display: flex; flex-direction: column; gap: 0.35rem; overflow-y: auto; }
 #palette h2, #inspector h2 { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; color: #8fa0b0; margin: 0.2rem 0 0.3rem; }
 .pal-group { font-size: 0.7rem; text-transform: uppercase; color: #6c7a88; margin-top: 0.5rem; letter-spacing: 0.08em; }
-button.spawn.blue { border-left: 4px solid #2a6fb0; }
-button.spawn.red { border-left: 4px solid #b03030; }
-#view { flex: 1; height: 100%; display: block; background: #9fb6c8; touch-action: none; cursor: crosshair; }
+#palette .blue { border-left: 4px solid #2a6fd0; }
+#palette .red { border-left: 4px solid #c83030; }
+#palette .any { border-left: 4px solid #3aa05a; }
+#palette .ball { border-left: 4px solid #ff9a2e; }
+#topbar button[aria-pressed='true'], #palette button[aria-pressed='true'] { background: #5a4d12; border-color: #ffdd33; }
+#view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; background: #9fb6c8; touch-action: none; }
+#view.drawing { cursor: crosshair; }
+#hint { position: absolute; left: 50%; bottom: 0.8rem; transform: translateX(-50%); max-width: 90%; background: rgba(18, 21, 26, 0.88); border: 1px solid #3a4552; border-radius: 6px; padding: 0.35rem 0.7rem; font-size: 0.85rem; pointer-events: none; }
+#hint.hidden { display: none; }
+.swatches { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+#inspector .swatches button { width: 24px; height: 24px; padding: 0; border-radius: 4px; }
+#inspector input[type='color'] { width: 100%; height: 30px; padding: 2px; }
+#inspector label.check { flex-direction: row; align-items: center; gap: 0.4rem; }
+#dialog ul { list-style: none; margin: 0; padding: 0; max-height: 60vh; overflow-y: auto; }
+#dialog li button { width: 100%; text-align: left; }
+#dialog button { background: #2a313a; color: #e8e6df; border: 1px solid #3a4552; border-radius: 6px; padding: 0.35rem 0.6rem; cursor: pointer; }
 #inspector { width: 240px; background: #14181d; border-left: 1px solid #2a313a; padding: 0.6rem; overflow-y: auto; }
 #inspector-body { display: flex; flex-direction: column; gap: 0.4rem; }
 #inspector label { font-size: 0.75rem; color: #9fb0c0; display: flex; flex-direction: column; gap: 0.15rem; }
 #inspector input, #inspector select { background: #0d1013; color: #e8e6df; border: 1px solid #3a4552; border-radius: 4px; padding: 0.3rem 0.4rem; font-size: 0.85rem; }
 #inspector .row { display: flex; gap: 0.35rem; }
-#inspector .row label { flex: 1; }
+#inspector .row label { flex: 1; min-width: 0; }
+#inspector .row input { width: 100%; }
 #inspector button { align-self: flex-start; }
 #help, #dialog { position: fixed; top: 3.5rem; right: 0.6rem; max-width: 380px; background: #14181d; border: 1px solid #3a4552; border-radius: 8px; padding: 0.8rem; z-index: 10; font-size: 0.85rem; line-height: 1.45; box-shadow: 0 8px 30px rgba(0,0,0,0.5); }
 #help h3, #dialog h3 { margin: 0 0 0.4rem; font-size: 0.95rem; }

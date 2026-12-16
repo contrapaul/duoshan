@@ -39,12 +39,19 @@ export interface BotBrain {
   wanderX: number;
   errYaw: number;
   errPitch: number;
+  /** Open arenas: the ball being fetched, how close it has got, and for how long it has got no closer. */
+  chase: { ball: number; best: number; t: number };
+  /** Open arenas: balls given up on, and the time until which to leave them. */
+  skip: Map<number, number>;
+  /** Open arenas: walking off in a fixed direction to get round something. */
+  detour: { x: number; z: number; t: number };
 }
 
 export function createBrain(p: Player, difficulty: Difficulty, seed: number): BotBrain {
   return {
     difficulty, rng: { s: (seed * 7919 + p.id * 104729) | 0 }, yaw: p.yaw, pitch: 0, target: -1,
     holdFor: 0, holdT: 0, primary: false, secondary: false, strafe: 1, strafeT: 0, seen: new Map(), wanderX: 4, errYaw: 0, errPitch: 0,
+    chase: { ball: -1, best: 0, t: 0 }, skip: new Map(), detour: { x: 0, z: 0, t: 0 },
   };
 }
 
@@ -109,8 +116,11 @@ export function botInput(state: GameState, p: Player, brain: BotBrain): PlayerIn
       const aim = aimAt(p, target, def.speedQuick, def.gravityScale);
       brain.yaw = turnToward(brain.yaw, aim.yaw + brain.errYaw, skill.turn);
       brain.pitch = aim.pitch + brain.errPitch;
-      const x = centerlineX(state.arena, p.pos.z) + sign * brain.wanderX;
-      wish = norm(v3(x - p.pos.x, 0, brain.strafe * 3));
+      if (state.arena.open) wish = circle(p, target, brain, 6 + brain.wanderX);
+      else {
+        const x = centerlineX(state.arena, p.pos.z) + sign * brain.wanderX;
+        wish = norm(v3(x - p.pos.x, 0, brain.strafe * 3));
+      }
       const range = def.type === 'heavy' ? 11 : 17;
       const aligned = Math.abs(angleDiff(brain.yaw, aim.yaw + brain.errYaw)) < 0.08;
       if (distXZ(p.pos, target.pos) < range && aligned) {
@@ -130,12 +140,24 @@ export function botInput(state: GameState, p: Player, brain: BotBrain): PlayerIn
     return finish(state, p, brain, wish, sprint, crouch, jump, primary, secondary, undefined);
   } else {
     // 3. Empty-handed: go get the nearest free ball on our side.
-    const ball = nearestFreeBall(state, p);
-    if (ball) {
+    const ball = nearestFreeBall(state, p, brain);
+    if (state.arena.open && ball) giveUpIfStuck(state, p, brain, ball);
+    if (brain.detour.t > 0) {
+      brain.detour.t -= DT;
+      wish = v3(brain.detour.x, 0, brain.detour.z);
+      lookAt = v3(p.pos.x + wish.x * 6, p.pos.y + 1.2, p.pos.z + wish.z * 6);
+    } else if (ball) {
       lookAt = v3(ball.pos.x, p.pos.y + 1.2, ball.pos.z);
       wish = norm(v3(ball.pos.x - p.pos.x, 0, ball.pos.z - p.pos.z));
       sprint = distXZ(ball.pos, p.pos) > 3 && p.stamina > 1;
       if (findPickup(state, p)?.id === ball.id && !brain.primary) primary = true;
+    } else if (state.arena.open) {
+      // Nothing to grab and no half of your own: keep your distance and keep moving.
+      const target = pickTarget(state, p, brain);
+      if (target) {
+        wish = circle(p, target, brain, 12);
+        lookAt = v3(target.pos.x, target.pos.y + 1.2, target.pos.z);
+      }
     } else {
       // Nothing to grab: hang back and strafe, facing the other team.
       wish = norm(v3(centerlineX(state.arena, p.pos.z) + sign * 6 - p.pos.x, 0, brain.strafe * 2));
@@ -143,6 +165,13 @@ export function botInput(state: GameState, p: Player, brain: BotBrain): PlayerIn
     }
   }
   return finish(state, p, brain, wish, sprint, crouch, jump, primary, secondary, lookAt);
+}
+
+/** Open arenas: hold about `want` metres from an opponent while moving round them. */
+function circle(p: Player, target: Player, brain: BotBrain, want: number): Vec3 {
+  const to = norm(v3(target.pos.x - p.pos.x, 0, target.pos.z - p.pos.z));
+  const k = clamp((distXZ(target.pos, p.pos) - want) / 3, -1, 1);
+  return norm(v3(to.x * k - to.z * brain.strafe * 0.6, 0, to.z * k + to.x * brain.strafe * 0.6));
 }
 
 function finish(
@@ -258,7 +287,20 @@ function pickTarget(state: GameState, p: Player, brain: BotBrain): Player | unde
   return best;
 }
 
-function nearestFreeBall(state: GameState, p: Player): Ball | undefined {
+/** Bots walk straight at a ball. If cover keeps them from it, leave that ball for a while and walk off another way. */
+function giveUpIfStuck(state: GameState, p: Player, brain: BotBrain, ball: Ball): void {
+  const c = brain.chase;
+  const d = distXZ(ball.pos, p.pos);
+  if (c.ball !== ball.id || d < c.best - 0.25) { c.ball = ball.id; c.best = d; c.t = 0; return; }
+  c.t += DT;
+  if (c.t < 1.5) return;
+  brain.skip.set(ball.id, state.time + 5);
+  const a = nextFloat(brain.rng) * Math.PI * 2;
+  brain.detour = { x: Math.cos(a), z: Math.sin(a), t: 1 + nextFloat(brain.rng) * 1.5 };
+  c.ball = -1;
+}
+
+function nearestFreeBall(state: GameState, p: Player, brain: BotBrain): Ball | undefined {
   let best: Ball | undefined;
   let bestD = Infinity;
   for (const b of state.balls) {
@@ -266,6 +308,7 @@ function nearestFreeBall(state: GameState, p: Player): Ball | undefined {
     if (sideDepth(state, p.team, b.pos.x, b.pos.z) < -0.9) continue; // out of reach on the other side
     // Behind the shrunk overtime line: nobody can reach it.
     if (state.backLine < state.arena.court.halfLength && Math.abs(b.pos.x) > state.backLine + HANDLING.pickupRange - 0.6) continue;
+    if ((brain.skip.get(b.id) ?? 0) > state.time) continue;
     const d = distXZ(b.pos, p.pos);
     // Prefer balls nobody else on our team is closer to.
     const mateCloser = state.players.some((q) => q !== p && q.team === p.team && q.life === 'active' && q.held < 0 && distXZ(q.pos, b.pos) < d - 1);

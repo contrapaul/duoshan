@@ -1,16 +1,19 @@
 /**
  * DuoShan map builder page: wires the pure editor document, the three.js view,
- * the local store and the file format together. All logic lives in doc.ts,
- * store.ts and files.ts; this file is DOM glue.
+ * the local store and the file format together. The logic lives in doc.ts,
+ * draw.ts, problems.ts, store.ts and files.ts; this file is DOM glue.
  */
 import './editor.css';
-import { MapEditor, newMap } from './doc';
-import { EditorView, type Picked } from './view';
+import { GRID, MapEditor, extentOfAll, itemsOf, newMap, type Clip, type ItemKind, type Ref } from './doc';
+import { drawnBoxes, type DrawTool, type Spot } from './draw';
+import { nudgeOffset } from './nudge';
+import { problemsOf } from './problems';
+import { EditorView, type Mode, type Surface } from './view';
 import { saveMap, listMaps, loadLocalMap } from './store';
 import { exportFileName, serializeMap, readMapFile } from './files';
-import { MAP_LIMITS, type SignDef } from '../sim/map';
-import { ARENAS } from '../sim/arena';
-import { mapFromArena } from '../sim/map';
+import { MAP_LIMITS, mapFromArena, type MapDoc, type SignDef } from '../sim/map';
+import { ARENAS, type Box, type FlagStand, type MapPoint, type SpawnPoint } from '../sim/arena';
+import { BOX_COLORS } from '../render/scene';
 import { imageFileToDataUrl } from './images';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -21,152 +24,136 @@ const statusEl = $('status');
 const countsEl = $('counts');
 const helpEl = $('help');
 const dialogEl = $('dialog');
+const hintEl = $('hint');
+
+type Tool = DrawTool | 'spawn0' | 'spawn1' | 'spawn2' | 'ball' | 'flag0' | 'flag1' | 'sign';
 
 const editor = new MapEditor(newMap());
 const view = new EditorView(canvas);
 declare global { interface Window { __editor: MapEditor; __view: EditorView } }
 window.__editor = editor; window.__view = view;
-let selection: Picked = null;
+let selection: Ref[] = [];
+let tool: Tool | null = null;
+/** The picture the sign tool will place. */
+let signImage = '';
+let clip: Clip = [];
 let autosaveTimer: ReturnType<typeof setTimeout> | undefined;
 
 function setStatus(text: string) {
   statusEl.textContent = text;
 }
 
-function refresh() {
-  view.rebuild(editor.map);
-  applySelection(selection);
+/** Runs a change; a refusal is shown, not thrown. */
+function run(err: string | null): boolean {
+  if (err) setStatus(err);
+  return !err;
+}
+
+function select(refs: Ref[]) {
+  selection = refs;
+  view.setSelected(refs);
   updateTopbar();
   renderInspector();
 }
 
+function refresh() {
+  view.rebuild(editor.map);
+  // Undo can take away what was selected.
+  select(selection.filter((r) => itemsOf(editor.map, r.kind)[r.index]));
+}
+
 function updateTopbar() {
   const m = editor.map;
-  countsEl.textContent = `${m.boxes.length} of ${MAP_LIMITS.boxes} boxes · ${m.spawns.length} spawns · ${m.signs.length} of ${MAP_LIMITS.signs} signs`;
+  const problems = problemsOf(m).length;
+  countsEl.textContent = `${m.boxes.length} of ${MAP_LIMITS.boxes} boxes`;
+  $('btn-problems').textContent = problems ? `Problems ${problems}` : 'Problems';
   ($('btn-undo') as HTMLButtonElement).disabled = !editor.canUndo;
   ($('btn-redo') as HTMLButtonElement).disabled = !editor.canRedo;
-  const snap = ($('btn-snap') as HTMLButtonElement);
-  snap.textContent = editor.snapOn ? 'Snap: on' : 'Snap: off';
-  snap.setAttribute('aria-pressed', String(editor.snapOn));
+  $('btn-snap').textContent = editor.snapOn ? 'Snap: on' : 'Snap: off';
+  $('btn-snap').setAttribute('aria-pressed', String(editor.snapOn));
+  $('btn-move').setAttribute('aria-pressed', String(view.mode === 'move'));
+  $('btn-resize').setAttribute('aria-pressed', String(view.mode === 'resize'));
 }
 
-function applySelection(picked: Picked) {
-  if (!picked) {
-    view.setSelected(null);
-    return;
-  }
-  if (picked.kind === 'box' && !editor.map.boxes[picked.index]) return;
-  if (picked.kind === 'spawn' && !editor.map.spawns[picked.index]) return;
-  if (picked.kind === 'sign' && !editor.map.signs.some((s) => s.id === picked.id)) return;
-  view.setSelected(picked);
+function setMode(mode: Mode) {
+  view.mode = mode;
+  select(selection);
 }
 
-function debounceAutosave() {
+function toggleSnap() {
+  editor.setSnapping(!editor.snapOn);
+  view.grid = editor.snapOn ? GRID : 0;
+  select(selection);
+}
+
+function saveNow(done: string) {
   clearTimeout(autosaveTimer);
-  autosaveTimer = setTimeout(() => {
-    const r = saveMap(window.localStorage, editor.map);
-    if (!r.ok) setStatus(`save failed: ${r.error}`);
-    else setStatus('autosaved');
-  }, 1000);
+  autosaveTimer = undefined;
+  const r = saveMap(window.localStorage, editor.map);
+  setStatus(r.ok ? done : `save failed: ${r.error}`);
+  return r.ok;
 }
 
 editor.onChange(() => {
   refresh();
-  debounceAutosave();
+  clearTimeout(autosaveTimer);
+  // Opening a map is not a change: only save what has been worked on.
+  if (editor.canUndo || editor.canRedo) autosaveTimer = setTimeout(() => saveNow('autosaved'), 1000);
 });
+window.addEventListener('pagehide', () => { if (autosaveTimer) saveNow('autosaved'); });
 
-view.onPick = (picked) => {
-  selection = picked;
-  applySelection(picked);
-  renderInspector();
+view.onPick = (ref, add) => {
+  if (!ref) { if (!add) select([]); return; }
+  const at = selection.findIndex((r) => r.kind === ref.kind && r.index === ref.index);
+  if (!add) select([ref]);
+  else select(at >= 0 ? selection.filter((_, i) => i !== at) : [...selection, ref]);
 };
 
-view.onMoveEnd = (kind, ref, delta) => {
-  const dx = delta.x, dy = delta.y, dz = delta.z;
-  if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6 && Math.abs(dz) < 1e-6) return;
-  const m = editor.map;
-  if (kind === 'box') {
-    const i = ref as number;
-    const b = m.boxes[i];
-    if (!b) return;
-    const err = editor.changeBox(i, {
-      min: { x: b.min.x + dx, y: b.min.y + dy, z: b.min.z + dz },
-      max: { x: b.max.x + dx, y: b.max.y + dy, z: b.max.z + dz },
-    });
-    if (err) setStatus(err);
-  } else if (kind === 'spawn') {
-    const i = ref as number;
-    const s = m.spawns[i];
-    if (!s) return;
-    const err = editor.changeSpawn(i, { x: s.x + dx, z: s.z + dz });
-    if (err) setStatus(err);
-  } else if (kind === 'sign') {
-    const s = m.signs.find((x) => x.id === ref);
-    if (!s) return;
-    const err = editor.changeSign(s.id, { x: s.x + dx, y: s.y + dy, z: s.z + dz });
-    if (err) setStatus(err);
-  }
+view.onMoveEnd = (d) => {
+  if (!run(editor.moveItems(selection, d))) select(selection);
 };
 
-/* ------- keyboard ------- */
-window.addEventListener('keydown', (e) => {
-  const t = e.target as HTMLElement;
-  if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
-  if (e.key === 'Delete' || e.key === 'Backspace') {
-    deleteSelection();
-    e.preventDefault();
-  } else if (e.ctrlKey && e.key.toLowerCase() === 'z') {
-    if (e.shiftKey) editor.redo();
-    else editor.undo();
-    e.preventDefault();
-  } else if (e.key === 'Escape') {
-    selection = null;
-    applySelection(null);
-    renderInspector();
-  }
-});
+view.onResize = (box, done) => {
+  setStatus(`${size(box.max.x - box.min.x)} x ${size(box.max.y - box.min.y)} x ${size(box.max.z - box.min.z)} m`);
+  if (done && !run(editor.setBox(selection[0]!.index, box))) select(selection);
+};
 
-function deleteSelection() {
-  if (!selection) return;
-  let err: string | null = null;
-  if (selection.kind === 'box') err = editor.removeBox(selection.index);
-  else if (selection.kind === 'spawn') err = editor.removeSpawn(selection.index);
-  else if (selection.kind === 'sign') err = editor.removeSign(selection.id);
-  selection = null;
-  if (err) setStatus(err);
-  applySelection(null);
-  renderInspector();
+const size = (n: number) => String(Math.round(n * 100) / 100);
+
+/* ------- placing ------- */
+const HINTS: Record<Tool, string> = {
+  wall: 'Drag to draw a wall, or click for a 4 m one.',
+  obstacle: 'Drag out a block, or click for a 1 m one. It sits on whatever you press on.',
+  stage: 'Drag out a platform, or click for a 3 m one.',
+  stairs: 'Drag from the bottom of the stairs to the top: 2 m along climbs 1 m.',
+  bleacher: 'Drag out a step of seats. Knocked-out players sit on them.',
+  spawn0: 'Click where a Blue player starts. They face away from you.',
+  spawn1: 'Click where a Red player starts. They face away from you.',
+  spawn2: 'Click where anyone can start. They face away from you.',
+  ball: 'Click where a ball starts.',
+  flag0: 'Click where the Blue flag stands.',
+  flag1: 'Click where the Red flag stands.',
+  sign: 'Click a wall to hang the sign on it.',
+};
+
+function setTool(t: Tool | null) {
+  tool = t;
+  view.cancel();
+  view.drawing = t !== null;
+  canvas.classList.toggle('drawing', t !== null);
+  for (const b of document.querySelectorAll<HTMLButtonElement>('#palette button')) b.setAttribute('aria-pressed', String(b.dataset.tool === t));
+  hintEl.classList.toggle('hidden', !t);
+  if (t) { hintEl.textContent = `${HINTS[t]} Shift keeps the tool. Esc stops.`; select([]); }
 }
 
-/* ------- palette ------- */
-document.querySelectorAll<HTMLButtonElement>('#palette button[data-kind]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const msg = editor.addBox(btn.dataset.kind as 'wall' | 'obstacle' | 'bleacher' | 'stage');
-    if (msg) setStatus(msg);
-    else {
-      selection = { kind: 'box', index: editor.map.boxes.length - 1 };
-      applySelection(selection);
-      renderInspector();
-    }
+for (const b of document.querySelectorAll<HTMLButtonElement>('#palette button[data-tool]')) {
+  b.addEventListener('click', () => {
+    b.blur();
+    const t = b.dataset.tool as Tool;
+    if (t === tool) setTool(null);
+    else if (t === 'sign') $('sign-input').click();
+    else setTool(t);
   });
-});
-document.querySelectorAll<HTMLButtonElement>('#palette button[data-spawn]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const msg = editor.addSpawn(Number(btn.dataset.spawn) as 0 | 1);
-    if (msg) setStatus(msg);
-    else {
-      selection = { kind: 'spawn', index: editor.map.spawns.length - 1 };
-      applySelection(selection);
-      renderInspector();
-    }
-  });
-});
-$('pal-sign').addEventListener('click', () => {
-  pickImageAndMakeSign();
-});
-
-function pickImageAndMakeSign() {
-  $('sign-input').click();
 }
 
 $('sign-input').addEventListener('change', async (e) => {
@@ -174,35 +161,135 @@ $('sign-input').addEventListener('change', async (e) => {
   const file = input.files?.[0];
   input.value = '';
   if (!file) return;
+  const key = await addPicture(file);
+  if (key) { signImage = key; setTool('sign'); }
+});
+
+/** Adds a picture to the map. Returns its key. */
+async function addPicture(file: File): Promise<string | undefined> {
   let dataUrl: string;
   try {
     dataUrl = await imageFileToDataUrl(file);
   } catch (err) {
     setStatus(`image failed: ${(err as Error).message}`);
-    return;
+    return undefined;
   }
   const before = new Set(Object.keys(editor.map.images));
-  const msg = editor.addImage(dataUrl);
-  if (msg) { setStatus(msg); return; }
-  const newKey = Object.keys(editor.map.images).find((k) => !before.has(k));
-  if (!newKey) return;
-  const msg2 = editor.addSign(newKey);
-  if (msg2) { setStatus(msg2); return; }
-  const sign = editor.map.signs[editor.map.signs.length - 1]!;
-  selection = { kind: 'sign', id: sign.id };
-  applySelection(selection);
-  renderInspector();
+  if (!run(editor.addImage(dataUrl))) return undefined;
+  return Object.keys(editor.map.images).find((k) => !before.has(k));
+}
+
+const onGrid = (v: number) => (editor.snapOn ? Math.round(v / GRID) * GRID : v);
+
+/** Where a press sets things down: on a top face, or at the foot of a side face. */
+function footOf(s: Surface): Spot {
+  if (s.normal.y > 0.5) return { x: onGrid(s.point.x), y: Math.max(0, Math.round(s.point.y * 1000) / 1000), z: onGrid(s.point.z) };
+  return { x: onGrid(s.point.x + s.normal.x * 0.5), y: 0, z: onGrid(s.point.z + s.normal.z * 0.5) };
+}
+
+view.onDraw = (from, to, done, keep) => {
+  if (!tool) return;
+  const a = footOf(from);
+  const heading = view.camera.getWorldDirection(view.camera.position.clone());
+  if (tool === 'wall' || tool === 'obstacle' || tool === 'stage' || tool === 'bleacher' || tool === 'stairs') {
+    const g = editor.map.bounds;
+    const still = Math.hypot(to.x - from.point.x, to.z - from.point.z) < 0.2;
+    const inX = (v: number) => Math.min(g.maxX, Math.max(g.minX, onGrid(v))), inZ = (v: number) => Math.min(g.maxZ, Math.max(g.minZ, onGrid(v)));
+    const boxes = drawnBoxes(tool, a, still ? a : { x: inX(to.x), y: a.y, z: inZ(to.z) }, heading, g.height);
+    const e = boxes.length ? boxes.reduce((s, b) => ({ x: [Math.min(s.x[0]!, b.min.x), Math.max(s.x[1]!, b.max.x)], y: Math.max(s.y, b.max.y), z: [Math.min(s.z[0]!, b.min.z), Math.max(s.z[1]!, b.max.z)] }), { x: [Infinity, -Infinity], y: 0, z: [Infinity, -Infinity] }) : null;
+    if (e) setStatus(`${size(e.x[1]! - e.x[0]!)} x ${size(e.y - a.y)} x ${size(e.z[1]! - e.z[0]!)} m`);
+    view.showPreview(done ? [] : boxes);
+    if (!done || !boxes.length) return;
+    const n = editor.map.boxes.length;
+    if (run(editor.addBoxes(boxes))) placed(boxes.map((_, i) => ({ kind: 'box', index: n + i })), keep);
+    return;
+  }
+  if (!done) return;
+  const last = (kind: ItemKind): Ref[] => [{ kind, index: itemsOf(editor.map, kind).length - 1 }];
+  if (tool === 'ball') {
+    if (run(editor.addBallSpawn(a))) placed(last('ball'), keep);
+  } else if (tool === 'flag0' || tool === 'flag1') {
+    if (run(editor.setFlag(tool === 'flag0' ? 0 : 1, a))) placed(last('flag'), false);
+  } else if (tool === 'sign') {
+    const side = Math.abs(from.normal.y) < 0.5;
+    const h = 1.5;
+    const ok = run(editor.addSign(signImage, side
+      ? { x: from.point.x + from.normal.x * 0.02, y: Math.max(h / 2, from.point.y), z: from.point.z + from.normal.z * 0.02, yaw: Math.atan2(-from.normal.z, from.normal.x), height: h }
+      : { x: a.x, y: a.y + 2, z: a.z, yaw: Math.atan2(heading.z, -heading.x), height: h }));
+    if (ok) placed(last('sign'), keep);
+  } else {
+    const team = Number(tool.slice(5)) as 0 | 1 | 2;
+    const yaw = Math.round(Math.atan2(-heading.z, heading.x) / (Math.PI / 4)) * (Math.PI / 4);
+    if (run(editor.addSpawn(team, a, yaw))) placed(last('spawn'), keep);
+  }
+};
+
+/** After placing: select it, unless the tool is kept for another. */
+function placed(refs: Ref[], keep: boolean) {
+  if (keep) return;
+  setTool(null);
+  select(refs);
+}
+
+/* ------- keyboard ------- */
+window.addEventListener('keyup', (e) => view.fly.keyUp(e.code));
+window.addEventListener('keydown', (e) => {
+  const t = e.target as HTMLElement;
+  if (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA') return;
+  const key = e.key.toLowerCase();
+  if (e.ctrlKey || e.metaKey) {
+    if (key === 'z') { if (e.shiftKey) editor.redo(); else editor.undo(); }
+    else if (key === 'y') editor.redo();
+    else if (key === 'd') duplicate();
+    else if (key === 'c' && selection.length) { clip = editor.copyItems(selection); setStatus(`copied ${clip.length}`); }
+    else if (key === 'v') paste(clip);
+    else if (key === 's') saveNow('saved');
+    else return;
+    e.preventDefault();
+    return;
+  }
+  const look = view.camera.getWorldDirection(view.camera.position.clone());
+  const step = (editor.snapOn ? GRID : 0.05) * (e.shiftKey ? 4 : 1);
+  const nudge = nudgeOffset(e.key, look.x, look.z, step);
+  if (nudge) { if (selection.length) run(nudgeBy(nudge)); e.preventDefault(); }
+  else if (e.key === 'Delete' || e.key === 'Backspace') { deleteSelection(); e.preventDefault(); }
+  else if (e.key === 'Escape') { if (view.cancel()) return; if (tool) setTool(null); else select([]); }
+  else if (key === 'f') view.frame(selection);
+  else if (key === 'r') turnSelection();
+  else if (key === 'g') toggleSnap();
+  else if (key === '1') setMode('move');
+  else if (key === '2') setMode('resize');
+  else view.fly.keyDown(e.code);
 });
+
+const nudgeBy = (d: { x: number; y: number; z: number }) => editor.moveItems(selection, d);
+
+function deleteSelection() {
+  if (!selection.length) return;
+  const refs = selection;
+  selection = [];
+  run(editor.removeItems(refs));
+}
+
+function turnSelection() {
+  if (selection.length) run(editor.turnItems(selection));
+}
+
+function duplicate() {
+  if (selection.length) paste(editor.copyItems(selection));
+}
+
+/** Sets copies down a metre along from where they were copied. */
+function paste(things: Clip) {
+  if (!things.length) return;
+  const r = editor.pasteItems(things, { x: 1, y: 0, z: 1 });
+  if (typeof r === 'string') setStatus(r);
+  else select(r);
+}
 
 /* ------- top bar ------- */
 $('btn-new').addEventListener('click', () => {
-  openConfirm('New map?', 'Any unsaved changes to the current map are lost.', null, () => {
-    editor.load(newMap());
-    selection = null;
-    applySelection(null);
-    renderInspector();
-    setStatus('new map');
-  });
+  openMap(newMap(), 'new map');
 });
 
 $('btn-open').addEventListener('click', () => {
@@ -211,8 +298,7 @@ $('btn-open').addEventListener('click', () => {
 });
 
 $('btn-save').addEventListener('click', () => {
-  const r = saveMap(window.localStorage, editor.map);
-  setStatus(r.ok ? 'saved' : `save failed: ${r.error}`);
+  saveNow('saved');
 });
 
 $('btn-export').addEventListener('click', () => {
@@ -235,22 +321,16 @@ $('file-input').addEventListener('change', async (e) => {
   const text = await file.text();
   const r = readMapFile(text);
   if (r.errors.length) {
-    showDialog(`Import failed`, r.errors.map((x) => `<li>${x}</li>`).join(''), true);
+    showDialog(`Import failed`, r.errors, true);
     return;
   }
   if (r.map) {
-    editor.load(r.map);
-    selection = null;
-    applySelection(null);
-    renderInspector();
-    dialogEl.classList.add('hidden');
-    setStatus('imported');
+    openMap(r.map, 'imported');
   }
 });
 
 $('btn-play').addEventListener('click', () => {
-  const r = saveMap(window.localStorage, editor.map);
-  if (!r.ok) { setStatus(`save failed: ${r.error}`); return; }
+  if (!saveNow('saved')) return;
   window.open(`/?map=local:${encodeURIComponent(editor.map.id)}`, '_blank');
 });
 
@@ -261,11 +341,39 @@ $('btn-help').addEventListener('click', () => {
 
 $('btn-undo').addEventListener('click', () => editor.undo());
 $('btn-redo').addEventListener('click', () => editor.redo());
-$('btn-snap').addEventListener('click', () => {
-  editor.setSnapping(!editor.snapOn);
-  updateTopbar();
-});
-$('btn-delete').addEventListener('click', () => deleteSelection());
+$('btn-snap').addEventListener('click', toggleSnap);
+$('btn-move').addEventListener('click', () => setMode('move'));
+$('btn-resize').addEventListener('click', () => setMode('resize'));
+$('btn-problems').addEventListener('click', showProblems);
+// Keys belong to the view: a pressed button must not swallow Space or Enter afterwards.
+$('topbar').addEventListener('click', (e) => { if (e.detail) (e.target as HTMLElement).blur(); });
+
+/** Swaps in another map, with a fresh history, looking at all of it. */
+function openMap(map: MapDoc, said: string) {
+  if (autosaveTimer) saveNow('saved');
+  setTool(null);
+  selection = [];
+  editor.load(map);
+  view.frame([]);
+  dialogEl.classList.add('hidden');
+  setStatus(said);
+}
+
+function showProblems() {
+  const problems = problemsOf(editor.map);
+  helpEl.classList.add('hidden');
+  dialogEl.className = '';
+  const h = document.createElement('h3');
+  h.textContent = problems.length ? 'Problems' : 'No problems found';
+  const ul = document.createElement('ul');
+  for (const p of problems) {
+    const li = document.createElement('li');
+    if (p.ref) li.append(btn(p.text, () => { select([p.ref!]); view.frame([p.ref!]); }));
+    else li.textContent = p.text;
+    ul.append(li);
+  }
+  dialogEl.replaceChildren(h, ul, btn('Close', () => dialogEl.classList.add('hidden')));
+}
 
 
 /* ------- inspector ------- */
@@ -313,101 +421,132 @@ function textField(label: string, value: string, onChange: (v: string) => void) 
   return wrap;
 }
 
+function checkField(label: string, value: boolean, onChange: (v: boolean) => void) {
+  const wrap = document.createElement('label');
+  wrap.className = 'check';
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.checked = value;
+  input.addEventListener('change', () => onChange(input.checked));
+  wrap.append(input, label);
+  return wrap;
+}
+
+function row(...items: HTMLElement[]) {
+  const d = document.createElement('div');
+  d.className = 'row';
+  d.append(...items);
+  return d;
+}
+
+const SWATCHES = ['#d9d4c7', '#2f5d8a', '#8a5a3c', '#6b7a8f', '#c83030', '#e0a030', '#3a8a50', '#7a4a9a', '#30343a'];
+
+function colourField(refs: Ref[]) {
+  const boxes = refs.map((r) => editor.map.boxes[r.index]!);
+  const wrap = document.createElement('div');
+  const input = document.createElement('input');
+  input.type = 'color';
+  input.setAttribute('aria-label', 'Colour');
+  input.value = boxes[0]!.colour ?? `#${BOX_COLORS[boxes[0]!.kind].toString(16).padStart(6, '0')}`;
+  input.addEventListener('change', () => run(editor.setColour(refs, input.value)));
+  const sw = document.createElement('div');
+  sw.className = 'swatches';
+  for (const c of SWATCHES) {
+    const b = btn('', () => run(editor.setColour(refs, c)));
+    b.style.background = c;
+    b.title = c;
+    b.setAttribute('aria-label', `Colour ${c}`);
+    sw.append(b);
+  }
+  wrap.append(muted('Colour'), input, sw);
+  return wrap;
+}
+
 function renderInspector() {
   const m = editor.map;
   inspectorBody.innerHTML = '';
-  if (!selection) {
+  const add = (...els: HTMLElement[]) => inspectorBody.append(...els);
+  // A typed value that is refused goes back to what it was.
+  const set = (err: string | null) => { if (!run(err)) renderInspector(); };
+
+  if (!selection.length) {
     inspectorTitle.textContent = 'Map';
-    inspectorBody.appendChild(textField('Name', m.name, (v) => { editor.setName(v); }));
-    const row = document.createElement('div');
-    row.className = 'row';
-    row.appendChild(numField('Court half length', m.court.halfLength, (v) => editor.setCourt(v, m.court.halfWidth), 0.5));
-    row.appendChild(numField('Court half width', m.court.halfWidth, (v) => editor.setCourt(m.court.halfLength, v), 0.5));
-    inspectorBody.appendChild(row);
-    const brow = document.createElement('div');
-    brow.className = 'row';
-    brow.appendChild(numField('Min X', m.bounds.minX, (v) => editor.setBounds({ ...m.bounds, minX: v })));
-    brow.appendChild(numField('Max X', m.bounds.maxX, (v) => editor.setBounds({ ...m.bounds, maxX: v })));
-    inspectorBody.appendChild(brow);
-    const brow2 = document.createElement('div');
-    brow2.className = 'row';
-    brow2.appendChild(numField('Min Z', m.bounds.minZ, (v) => editor.setBounds({ ...m.bounds, minZ: v })));
-    brow2.appendChild(numField('Max Z', m.bounds.maxZ, (v) => editor.setBounds({ ...m.bounds, maxZ: v })));
-    inspectorBody.appendChild(brow2);
-    inspectorBody.appendChild(numField('Height', m.bounds.height, (v) => editor.setBounds({ ...m.bounds, height: v }), 0.5));
-    inspectorBody.appendChild(muted(`${m.boxes.length} of ${MAP_LIMITS.boxes} boxes, ${m.spawns.length} spawns, ${m.signs.length} of ${MAP_LIMITS.signs} signs`));
+    const g = m.bounds;
+    const length = g.maxX - g.minX, width = g.maxZ - g.minZ;
+    add(
+      textField('Name', m.name, (v) => set(editor.setName(v))),
+      selectField('Arena type', [['open', 'Open: no centre line'], ['court', 'Court: two halves']], m.open ? 'open' : 'court', (v) => set(editor.setOpen(v === 'open'))),
+      muted(m.open ? 'Anyone can go anywhere. For free for all, flags and other objectives.' : 'Crossing the centre line puts you out. For Classic.'),
+      row(numField('Ground length', length, (v) => set(editor.setGround(v, width, g.height)), 1), numField('Ground width', width, (v) => set(editor.setGround(length, v, g.height)), 1)),
+      numField(m.bare ? 'Sky height (balls bounce off it)' : 'Roof height', g.height, (v) => set(editor.setGround(length, width, v)), 1),
+    );
+    if (!m.open) add(row(numField('Court length', m.court.halfLength * 2, (v) => set(editor.setCourt(v / 2, m.court.halfWidth)), 1), numField('Court width', m.court.halfWidth * 2, (v) => set(editor.setCourt(m.court.halfLength, v / 2)), 1)));
+    add(
+      checkField('Gym look (wood floor, roof, banners)', !m.bare, (v) => set(editor.setBare(!v))),
+      muted(`${m.boxes.length} of ${MAP_LIMITS.boxes} boxes, ${m.spawns.length} spawns, ${m.ballSpawns?.length ?? 0} ball starts, ${m.flags?.length ?? 0} flags, ${m.signs.length} of ${MAP_LIMITS.signs} signs`),
+    );
     return;
   }
-  if (selection.kind === 'box') {
-    const i = selection.index;
-    const b = m.boxes[i];
-    if (!b) { selection = null; renderInspector(); return; }
-    inspectorTitle.textContent = `Box ${i + 1} (${b.kind})`;
-    inspectorBody.appendChild(selectField('Kind', [['wall', 'Wall'], ['obstacle', 'Obstacle'], ['bleacher', 'Bleachers'], ['stage', 'Stage']], b.kind, (v) => editor.changeBox(i, { kind: v as typeof b.kind })));
-    const brow = document.createElement('div');
-    brow.className = 'row';
-    brow.appendChild(numField('Min X', b.min.x, (v) => editor.changeBox(i, { min: { x: v } })));
-    brow.appendChild(numField('Max X', b.max.x, (v) => editor.changeBox(i, { max: { x: v } })));
-    inspectorBody.appendChild(brow);
-    const brow2 = document.createElement('div');
-    brow2.className = 'row';
-    brow2.appendChild(numField('Min Y', b.min.y, (v) => editor.changeBox(i, { min: { y: v } })));
-    brow2.appendChild(numField('Max Y', b.max.y, (v) => editor.changeBox(i, { max: { y: v } })));
-    inspectorBody.appendChild(brow2);
-    const brow3 = document.createElement('div');
-    brow3.className = 'row';
-    brow3.appendChild(numField('Min Z', b.min.z, (v) => editor.changeBox(i, { min: { z: v } })));
-    brow3.appendChild(numField('Max Z', b.max.z, (v) => editor.changeBox(i, { max: { z: v } })));
-    inspectorBody.appendChild(brow3);
-    inspectorBody.appendChild(btn('Duplicate', () => { editor.duplicate('box', i); }));
-    inspectorBody.appendChild(btn('Delete box', () => deleteSelection()));
+
+  const common = () => add(row(btn('Duplicate', duplicate), btn('Turn', turnSelection), btn('Delete', deleteSelection)));
+  const boxesOnly = selection.every((r) => r.kind === 'box');
+  if (selection.length > 1) {
+    const e = extentOfAll(m, selection)!;
+    inspectorTitle.textContent = `${selection.length} things`;
+    add(muted(`${size(e.max.x - e.min.x)} x ${size(e.max.y - e.min.y)} x ${size(e.max.z - e.min.z)} m together`));
+    if (boxesOnly) add(colourField(selection));
+    common();
     return;
   }
-  if (selection.kind === 'spawn') {
-    const i = selection.index;
-    const s = m.spawns[i];
-    if (!s) { selection = null; renderInspector(); return; }
-    inspectorTitle.textContent = `${s.team === 0 ? 'Blue' : 'Red'} spawn ${i + 1}`;
-    inspectorBody.appendChild(selectField('Team', [['0', 'Blue'], ['1', 'Red']], String(s.team), (v) => editor.changeSpawn(i, { team: Number(v) as 0 | 1 })));
-    inspectorBody.appendChild(numField('X', s.x, (v) => editor.changeSpawn(i, { x: v })));
-    inspectorBody.appendChild(numField('Z', s.z, (v) => editor.changeSpawn(i, { z: v })));
-    inspectorBody.appendChild(numField('Yaw (deg)', (s.yaw * 180) / Math.PI, (v) => editor.changeSpawn(i, { yaw: (v * Math.PI) / 180 }), 15));
-    inspectorBody.appendChild(btn('Duplicate', () => { editor.duplicate('spawn', i); }));
-    inspectorBody.appendChild(btn('Delete spawn', () => deleteSelection()));
+
+  const ref = selection[0]!;
+  const i = ref.index;
+  if (ref.kind === 'box') {
+    const b = m.boxes[i]!;
+    inspectorTitle.textContent = 'Box';
+    const change = (f: (c: Box) => void) => { const c = structuredClone(b); f(c); set(editor.setBox(i, c)); };
+    const place = (k: 'x' | 'y' | 'z', v: number) => change((c) => { c.max[k] += v - c.min[k]; c.min[k] = v; });
+    const long = (k: 'x' | 'y' | 'z', v: number) => change((c) => { c.max[k] = c.min[k] + v; });
+    add(
+      selectField('Kind', [['wall', 'Wall'], ['obstacle', 'Block'], ['stage', 'Platform'], ['bleacher', 'Bleachers (seats)']], b.kind, (v) => change((c) => { c.kind = v as Box['kind']; })),
+      muted('Size'),
+      row(numField('Along X', b.max.x - b.min.x, (v) => long('x', v)), numField('Height', b.max.y - b.min.y, (v) => long('y', v)), numField('Along Z', b.max.z - b.min.z, (v) => long('z', v))),
+      muted('Corner (lowest X, height off the ground, lowest Z)'),
+      row(numField('X', b.min.x, (v) => place('x', v)), numField('Up', b.min.y, (v) => place('y', v)), numField('Z', b.min.z, (v) => place('z', v))),
+      colourField(selection),
+    );
+    common();
     return;
   }
-  if (selection.kind === 'sign') {
-    const s = m.signs.find((x) => x.id === (selection as { id: string }).id);
-    if (!s) { selection = null; renderInspector(); return; }
+  if (ref.kind === 'sign') {
+    const s = m.signs[i]!;
     inspectorTitle.textContent = 'Sign';
-    const imgKeys = Object.keys(m.images);
-    inspectorBody.appendChild(selectField('Image', imgKeys.map((k) => [k, k] as [string, string]), s.image, (v) => editor.changeSign(s.id, { image: v })));
-    inspectorBody.appendChild(btn('Add image', () => {
-      pickFileInput(async (file) => {
-        let dataUrl: string;
-        try { dataUrl = await imageFileToDataUrl(file); } catch (e) { setStatus(`image failed: ${(e as Error).message}`); return; }
-        const msg = editor.addImage(dataUrl);
-        if (msg) { setStatus(msg); return; }
-        const keys = Object.keys(editor.map.images).filter((k) => !imgKeys.includes(k));
-        if (keys[0]) {
-          editor.changeSign(s.id, { image: keys[0] });
-          selection = { kind: 'sign', id: s.id };
-          applySelection(selection);
-          renderInspector();
-        }
-      });
-    }));
-    inspectorBody.appendChild(numField('X', s.x, (v) => editor.changeSign(s.id, { x: v })));
-    inspectorBody.appendChild(numField('Y', s.y, (v) => editor.changeSign(s.id, { y: v })));
-    inspectorBody.appendChild(numField('Z', s.z, (v) => editor.changeSign(s.id, { z: v })));
-    inspectorBody.appendChild(numField('Yaw (deg)', (s.yaw * 180) / Math.PI, (v) => editor.changeSign(s.id, { yaw: (v * Math.PI) / 180 }), 15));
-    inspectorBody.appendChild(numField('Width', s.width, (v) => editor.changeSign(s.id, { width: v }), 0.25));
-    inspectorBody.appendChild(numField('Height', s.height, (v) => editor.changeSign(s.id, { height: v }), 0.25));
-    inspectorBody.appendChild(btn('Snap to wall', () => snapSignToWall(s)));
-    inspectorBody.appendChild(btn('Duplicate', () => { editor.duplicate('sign', s.id); }));
-    inspectorBody.appendChild(btn('Delete sign', () => deleteSelection()));
+    const patch = (p: Partial<SignDef>) => set(editor.changeSign(s.id, p));
+    add(
+      selectField('Picture', Object.keys(m.images).map((k, n) => [k, `Picture ${n + 1}`] as [string, string]), s.image, (v) => patch({ image: v })),
+      btn('Add picture', () => pickFileInput(async (file) => { const key = await addPicture(file); if (key) patch({ image: key }); })),
+      row(numField('Width', s.width, (v) => patch({ width: v })), numField('Height', s.height, (v) => patch({ height: v }))),
+      row(numField('X', s.x, (v) => patch({ x: v })), numField('Up', s.y, (v) => patch({ y: v })), numField('Z', s.z, (v) => patch({ z: v }))),
+      numField('Facing (degrees)', (s.yaw * 180) / Math.PI, (v) => patch({ yaw: (v * Math.PI) / 180 }), 15),
+    );
+    common();
     return;
   }
+  const p = itemsOf(m, ref.kind)[i] as MapPoint;
+  const patch = (q: Partial<MapPoint>) => set(editor.changePoint(ref, q));
+  if (ref.kind === 'spawn') {
+    const s = p as SpawnPoint;
+    inspectorTitle.textContent = 'Spawn point';
+    add(
+      selectField('For', [['0', 'Blue'], ['1', 'Red'], ['2', 'Anyone']], String(s.team), (v) => set(editor.changeSpawn(i, { team: Number(v) as 0 | 1 | 2 }))),
+      numField('Facing (degrees)', (s.yaw * 180) / Math.PI, (v) => set(editor.changeSpawn(i, { yaw: (v * Math.PI) / 180 })), 15),
+    );
+  } else if (ref.kind === 'flag') {
+    inspectorTitle.textContent = `${(p as FlagStand).team ? 'Red' : 'Blue'} flag`;
+    add(muted('Capture the Flag is not built yet. The flag is saved with the map and drawn in the game, but nobody can take it.'));
+  } else inspectorTitle.textContent = 'Ball start';
+  add(row(numField('X', p.x, (v) => patch({ x: v })), numField('Up', p.y ?? 0, (v) => patch({ y: v })), numField('Z', p.z, (v) => patch({ z: v }))));
+  common();
 }
 
 function btn(text: string, onClick: () => void) {
@@ -424,29 +563,6 @@ function muted(text: string) {
   return d;
 }
 
-function snapSignToWall(sign: SignDef) {
-  const m = editor.map;
-  let best: { dist: number; x: number; z: number; yaw: number } | null = null;
-  for (const b of m.boxes) {
-    if (b.kind !== 'wall') continue;
-    const candidates = [
-      { dist: Math.abs(sign.x - b.max.x), x: b.max.x + 0.02, z: sign.z, nx: 1, nz: 0 },
-      { dist: Math.abs(b.min.x - sign.x), x: b.min.x - 0.02, z: sign.z, nx: -1, nz: 0 },
-      { dist: Math.abs(sign.z - b.max.z), x: sign.x, z: b.max.z + 0.02, nx: 0, nz: 1 },
-      { dist: Math.abs(b.min.z - sign.z), x: sign.x, z: b.min.z - 0.02, nx: 0, nz: -1 },
-    ];
-    for (const c of candidates) {
-      if (!best || c.dist < best.dist) {
-        best = { dist: c.dist, x: c.x, z: c.z, yaw: Math.atan2(c.nz, c.nx) };
-      }
-    }
-  }
-  if (!best) { setStatus('no walls to snap to'); return; }
-  const err = editor.changeSign(sign.id, { x: best.x, z: best.z, yaw: best.yaw });
-  if (err) setStatus(err);
-  else setStatus('snapped to wall');
-}
-
 function pickFileInput(onPick: (file: File) => void) {
   const input = document.createElement('input');
   input.type = 'file';
@@ -456,32 +572,14 @@ function pickFileInput(onPick: (file: File) => void) {
 }
 
 /* ------- dialogs ------- */
-function openConfirm(title: string, body: string, _no: string | null, yes: () => void) {
-  dialogEl.innerHTML = '';
-  dialogEl.className = '';
-  dialogEl.appendChild(document.createTextNode(''));
-  const h = document.createElement('h3');
-  h.textContent = title;
-  const p = document.createElement('div');
-  p.textContent = body;
-  const ok = btn('OK', () => { yes(); dialogEl.classList.add('hidden'); });
-  const cancel = btn('Cancel', () => dialogEl.classList.add('hidden'));
-  dialogEl.appendChild(h);
-  dialogEl.appendChild(p);
-  const row = document.createElement('div');
-  row.className = 'row';
-  row.appendChild(ok); row.appendChild(cancel);
-  dialogEl.appendChild(row);
-  dialogEl.classList.remove('hidden');
-}
-
-function showDialog(title: string, bodyHtml: string, isError: boolean) {
+/** `lines` can hold text from an imported file, so it is never parsed as HTML. */
+function showDialog(title: string, lines: string[], isError: boolean) {
   dialogEl.innerHTML = '';
   dialogEl.className = isError ? 'error' : '';
   const h = document.createElement('h3');
   h.textContent = title;
-  const body = document.createElement('div');
-  body.innerHTML = bodyHtml;
+  const body = document.createElement('ul');
+  for (const line of lines) { const li = document.createElement('li'); li.textContent = line; body.append(li); }
   const ok = btn('OK', () => dialogEl.classList.add('hidden'));
   dialogEl.appendChild(h);
   dialogEl.appendChild(body);
@@ -490,6 +588,7 @@ function showDialog(title: string, bodyHtml: string, isError: boolean) {
 }
 
 function showOpenDialog() {
+  if (autosaveTimer) saveNow('saved');
   const stored = listMaps(window.localStorage);
   dialogEl.innerHTML = '';
   dialogEl.className = '';
@@ -504,11 +603,7 @@ function showOpenDialog() {
     b.addEventListener('click', () => {
       const map = loadLocalMap(window.localStorage, m.id);
       if (map) {
-        editor.load(map);
-        selection = null;
-        applySelection(null);
-        dialogEl.classList.add('hidden');
-        setStatus(`opened ${m.name}`);
+        openMap(map, `opened ${m.name}`);
       }
     });
     li.appendChild(b);
@@ -527,11 +622,7 @@ function showOpenDialog() {
       const copy = mapFromArena(a);
       copy.id = `map-${Date.now().toString(36)}`;
       copy.name = a.name;
-      editor.load(copy);
-      selection = null;
-      applySelection(null);
-      dialogEl.classList.add('hidden');
-      setStatus(`opened ${a.name}`);
+      openMap(copy, `opened a copy of ${a.name}`);
     });
     li.appendChild(b);
     ul.appendChild(li);
@@ -546,15 +637,18 @@ function showOpenDialog() {
 function helpContent() {
   return `<h3>Help</h3>
   <ul>
-    <li>Right mouse drag: look around. WASD: move (Shift faster, Q/E down/up).</li>
-    <li>Click a box, spawn point or sign to select it. Drag the yellow arrows to move it.</li>
-    <li>Palette: Box adds a box; Blue/Red spawn adds a spawn point; Sign adds a picture sign.</li>
-    <li>Inspector fields change the selection. Delete key removes it; Ctrl+Z and Ctrl+Shift+Z undo and redo.</li>
-    <li>Snap to the 0.25 m grid is on by default; the Snap button toggles it.</li>
-    <li>Signs: pick a picture, type x/y/z/yaw/width/height, or use Snap to wall.</li>
+    <li><b>Build:</b> pick a tool on the left, then drag on the ground or on top of something. A click makes a standard size. Hold Shift to keep the tool.</li>
+    <li><b>Look round:</b> right drag turns, W A S D flies (Q down, E up, Shift faster), the wheel zooms to the cursor, middle drag pans, Alt and drag circles. F looks at what is selected, or at the whole map.</li>
+    <li><b>Select:</b> click. Shift and click adds more. Esc lets go.</li>
+    <li><b>Change:</b> 1 moves with the arrows, 2 pulls a box's faces. Arrow keys nudge, Page Up and Page Down raise and lower, Shift goes further. R turns a quarter turn. G turns the grid on or off.</li>
+    <li><b>Ctrl or Cmd with:</b> Z undo, Shift+Z redo, C copy, V paste, D duplicate, S save. Delete removes.</li>
+    <li><b>Arena type</b> (click empty ground): Court has a centre line. Open has none, for free for all and flags.</li>
+    <li><b>Climbing:</b> players walk up steps of 0.35 m or less, and can jump onto things up to 0.9 m high. The Stairs tool makes steps they can walk.</li>
+    <li>Maps save in this browser by themselves. Export makes a file to share.</li>
   </ul>`;
 }
 
 /* ------- init ------- */
 refresh();
+view.frame([]);
 setStatus('ready');

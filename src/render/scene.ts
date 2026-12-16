@@ -1,6 +1,6 @@
-/** Greybox Classic Gym scene: floor with court lines, walls, bleachers, banner slots, lights. */
+/** Arena scene: the gym look (wood floor, roof, banner slots) or bare ground, court lines, boxes, flag stands, lights. */
 import * as THREE from 'three';
-import { centerlineX, type ArenaDef } from '../sim/arena';
+import { centerlineX, type ArenaDef, type Box } from '../sim/arena';
 
 export type Quality = 'high' | 'low';
 
@@ -12,19 +12,41 @@ export function createRenderer(canvas: HTMLCanvasElement, quality: Quality): THR
   return renderer;
 }
 
+export const BOX_COLORS: Record<Box['kind'], number> = { wall: 0xd9d4c7, bleacher: 0x6b7a8f, stage: 0x8a5a3c, obstacle: 0x2f5d8a };
+
+/** Bare ground: one square metre, repeated, with a faint line so distances can be judged. */
+function groundTexture(w: number, d: number): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#8f9a8c'; g.fillRect(0, 0, 64, 64);
+  g.strokeStyle = 'rgba(255,255,255,0.28)'; g.lineWidth = 2; g.strokeRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(w, d);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** The wood floor (unless the ground is bare) with the court lines (unless the arena is open). */
 function courtTexture(arena: ArenaDef): THREE.CanvasTexture {
   const { minX, maxX, minZ, maxZ } = arena.bounds;
-  const ppm = 40; // pixels per metre
+  const ppm = Math.min(40, 4096 / Math.max(maxX - minX, maxZ - minZ)); // pixels per metre
   const c = document.createElement('canvas');
   c.width = (maxX - minX) * ppm;
   c.height = (maxZ - minZ) * ppm;
   const g = c.getContext('2d')!;
   // Wood planks.
-  for (let y = 0; y < c.height; y += 12) {
+  for (let y = 0; y < c.height && !arena.bare; y += 12) {
     const shade = 180 + ((y * 37) % 23);
     g.fillStyle = `rgb(${shade + 20},${shade - 20},${shade - 70})`;
     g.fillRect(0, y, c.width, 12);
   }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  if (arena.open) return tex;
   const X = (x: number) => (x - minX) * ppm;
   const Z = (z: number) => (z - minZ) * ppm;
   const { halfLength: L, halfWidth: W } = arena.court;
@@ -89,9 +111,6 @@ function courtTexture(arena: ArenaDef): THREE.CanvasTexture {
   g.font = `bold ${ppm * 1.4}px sans-serif`;
   g.textAlign = 'center';
   g.fillText('躲闪', X(0), Z(-W - 1.4));
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
   return tex;
 }
 
@@ -114,30 +133,62 @@ export function buildGym(scene: THREE.Scene, arena: ArenaDef, quality: Quality):
   const { minX, maxX, minZ, maxZ, height } = arena.bounds;
   scene.background = new THREE.Color(0x9fb6c8);
 
-  const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(maxX - minX, maxZ - minZ),
-    new THREE.MeshLambertMaterial({ map: courtTexture(arena) }),
-  );
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.set((minX + maxX) / 2, 0, (minZ + maxZ) / 2);
-  floor.receiveShadow = true;
-  scene.add(floor);
+  const flat = (mat: THREE.Material, y: number, w = maxX - minX, d = maxZ - minZ) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.set((minX + maxX) / 2, y, (minZ + maxZ) / 2);
+    m.receiveShadow = true;
+    scene.add(m);
+  };
+  if (arena.bare) {
+    flat(new THREE.MeshLambertMaterial({ map: groundTexture(maxX - minX, maxZ - minZ) }), 0);
+    if (!arena.open) flat(new THREE.MeshLambertMaterial({ map: courtTexture(arena), transparent: true, depthWrite: false }), 0.01);
+    // Past the edge: darker land, and a low yellow strip where players and balls are stopped.
+    flat(new THREE.MeshLambertMaterial({ color: 0x5f6b62 }), -0.06, 400, 400);
+    const edge = new THREE.MeshLambertMaterial({ color: 0xffdd33 });
+    const t = 0.12;
+    for (const [w, d, x, z] of [
+      [maxX - minX + 2 * t, t, (minX + maxX) / 2, minZ - t / 2], [maxX - minX + 2 * t, t, (minX + maxX) / 2, maxZ + t / 2],
+      [t, maxZ - minZ, minX - t / 2, (minZ + maxZ) / 2], [t, maxZ - minZ, maxX + t / 2, (minZ + maxZ) / 2],
+    ] as const) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.1, d), edge);
+      m.position.set(x, 0.05, z);
+      scene.add(m);
+    }
+  } else {
+    flat(new THREE.MeshLambertMaterial({ map: courtTexture(arena) }), 0);
+    const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(maxX - minX, maxZ - minZ), new THREE.MeshLambertMaterial({ color: 0x55606b }));
+    ceiling.rotation.x = Math.PI / 2;
+    ceiling.position.set((minX + maxX) / 2, height, (minZ + maxZ) / 2);
+    scene.add(ceiling);
+  }
 
-  const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(maxX - minX, maxZ - minZ), new THREE.MeshLambertMaterial({ color: 0x55606b }));
-  ceiling.rotation.x = Math.PI / 2;
-  ceiling.position.set(0, height, 0);
-  scene.add(ceiling);
-
-  const colors: Record<string, number> = { wall: 0xd9d4c7, bleacher: 0x6b7a8f, stage: 0x8a5a3c, obstacle: 0x2f5d8a };
   for (const b of arena.boxes) {
     const size = new THREE.Vector3(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z);
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(size.x, size.y, size.z), new THREE.MeshLambertMaterial({ color: colors[b.kind] }));
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(size.x, size.y, size.z), new THREE.MeshLambertMaterial({ color: b.colour ?? BOX_COLORS[b.kind] }));
     mesh.position.set(b.min.x + size.x / 2, b.min.y + size.y / 2, b.min.z + size.z / 2);
     mesh.receiveShadow = b.kind !== 'wall';
-    mesh.castShadow = b.kind !== 'wall';
+    mesh.castShadow = b.kind !== 'wall' || !!arena.bare;
     scene.add(mesh);
   }
-  // Wall stripe + banner slots.
+  for (const f of arena.flags ?? []) scene.add(buildFlag(f.team, f.x, f.y ?? 0, f.z));
+  if (!arena.bare) gymDecor(scene, arena);
+
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a6a4a, 1.6));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+  sun.position.set(-6, 14, 5);
+  sun.castShadow = quality === 'high';
+  const cam = sun.shadow.camera;
+  // Shadow frustum covers the whole hall, whatever its size.
+  cam.left = minX - 1; cam.right = maxX + 1; cam.top = maxZ + 1; cam.bottom = minZ - 1; cam.near = 1; cam.far = 60;
+  sun.shadow.mapSize.set(maxX - minX > 30 ? 4096 : 2048, maxX - minX > 30 ? 4096 : 2048);
+  sun.shadow.bias = -0.0005;
+  scene.add(sun);
+}
+
+/** The gym's wall stripe and banner slots. */
+function gymDecor(scene: THREE.Scene, arena: ArenaDef): void {
+  const { minX, maxX, minZ, maxZ } = arena.bounds;
   const stripe = new THREE.MeshLambertMaterial({ color: 0x2a4d8f });
   for (const z of [minZ + 0.01, maxZ - 0.01]) {
     const s = new THREE.Mesh(new THREE.PlaneGeometry(maxX - minX, 0.6), stripe);
@@ -161,15 +212,20 @@ export function buildGym(scene: THREE.Scene, arena: ArenaDef, quality: Quality):
     m.rotation.y = x < 0 ? Math.PI / 2 : -Math.PI / 2;
     scene.add(m);
   }
+}
 
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a6a4a, 1.6));
-  const sun = new THREE.DirectionalLight(0xffffff, 1.6);
-  sun.position.set(-6, 14, 5);
-  sun.castShadow = quality === 'high';
-  const cam = sun.shadow.camera;
-  // Shadow frustum covers the whole hall, whatever its size.
-  cam.left = minX - 1; cam.right = maxX + 1; cam.top = maxZ + 1; cam.bottom = minZ - 1; cam.near = 1; cam.far = 60;
-  sun.shadow.mapSize.set(maxX - minX > 30 ? 4096 : 2048, maxX - minX > 30 ? 4096 : 2048);
-  sun.shadow.bias = -0.0005;
-  scene.add(sun);
+/** A flag stand: base, pole and pennant in the team's colour. */
+export function buildFlag(team: 0 | 1, x: number, y: number, z: number): THREE.Group {
+  const g = new THREE.Group();
+  const cloth = new THREE.MeshLambertMaterial({ color: team === 0 ? 0x2a6fd0 : 0xc83030, side: THREE.DoubleSide });
+  const metal = new THREE.MeshLambertMaterial({ color: 0xe8e6df });
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.8, 0.08, 24), cloth);
+  base.position.y = 0.04;
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.4, 8), metal);
+  pole.position.y = 1.2;
+  const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.55), cloth);
+  flag.position.set(0.49, 2.08, 0);
+  g.add(base, pole, flag);
+  g.position.set(x, y, z);
+  return g;
 }

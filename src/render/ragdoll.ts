@@ -93,7 +93,7 @@ export class RagdollWorld {
     this.world.numSolverIterations = 8;
     const ground = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
     this.world.createCollider(
-      RAPIER.ColliderDesc.cuboid(40, 0.5, 40).setTranslation(0, -0.5, 0).setFriction(1.6).setCollisionGroups(WORLD_FILTER),
+      RAPIER.ColliderDesc.cuboid(62, 0.5, 62).setTranslation(0, -0.5, 0).setFriction(1.6).setCollisionGroups(WORLD_FILTER),
       ground,
     );
     for (const b of arena.boxes) {

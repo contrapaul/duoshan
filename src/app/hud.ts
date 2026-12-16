@@ -164,7 +164,7 @@ export class Hud {
     $('perf').textContent = perf;
     // Slow motion and target status.
     const slow = state.fullSlow ? 'FULL SLOW MOTION' : state.slowT > 0 ? `SLOW-MO ${state.slowT.toFixed(1)}s` : '';
-    const target = state.target ? `🎯 TARGET above the centerline · ${Math.ceil(state.target.t)}s · +100 Dodgecoins` : '';
+    const target = state.target ? `🎯 TARGET above the ${state.arena.open ? 'middle' : 'centerline'} · ${Math.ceil(state.target.t)}s · +100 Dodgecoins` : '';
     $('status').textContent = [slow, target].filter(Boolean).join('  ·  ');
     $('coins').textContent = me.coins ? `${me.coins} Dodgecoins` : '';
   }

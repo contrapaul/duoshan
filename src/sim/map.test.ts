@@ -73,3 +73,21 @@ describe('map format', () => {
     expect(mapFromArena(ARENAS[0]!).version).toBe(MAP_VERSION);
   });
 });
+
+describe('open arenas, ball starts and flags', () => {
+  it('reach the referee, and older maps are unchanged by them', () => {
+    const m: MapDoc = { ...sample(), open: true, bare: true, ballSpawns: [{ x: 1, y: 1, z: 1 }], flags: [{ team: 0, x: -5, z: 0 }, { team: 1, x: 5, z: 0 }] };
+    expect(validateMap(m).ok).toBe(true);
+    expect(toArena(m)).toMatchObject({ open: true, bare: true, ballSpawns: m.ballSpawns, flags: m.flags });
+    expect(Object.keys(toArena(sample())).sort()).toEqual(['bounds', 'boxes', 'court', 'id', 'name', 'spawns']);
+  });
+
+  it('are refused when broken', () => {
+    const bad = (patch: object) => validateMap({ ...sample(), ...patch });
+    expect(bad({ open: 'yes' }).ok).toBe(false);
+    expect(bad({ ballSpawns: [{ x: 999, z: 0 }] }).ok).toBe(false);
+    expect(bad({ ballSpawns: [{ x: 0, y: -1, z: 0 }] }).ok).toBe(false);
+    expect(bad({ flags: [{ team: 2, x: 0, z: 0 }] }).ok).toBe(false);
+    expect(bad({ spawns: [{ team: 3, x: 0, z: 0, yaw: 0 }] }).ok).toBe(false);
+  });
+});

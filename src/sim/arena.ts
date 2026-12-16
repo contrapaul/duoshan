@@ -12,6 +12,8 @@ export interface Box {
   max: { x: number; y: number; z: number };
   /** Render hint only. */
   kind: 'wall' | 'bleacher' | 'stage' | 'obstacle';
+  /** '#rrggbb', set in the map builder. Render only. Omitted: the kind's own colour. */
+  colour?: string;
 }
 
 export interface ArenaDef {
@@ -27,6 +29,13 @@ export interface ArenaDef {
    * ends. Blue (team 0) must stay at x < line, Red at x > line. Omitted: x = 0.
    */
   centerline?: { z: number; x: number }[];
+  /**
+   * An arena with no centerline: anyone may go anywhere, no court lines are
+   * drawn and overtime does not shrink it. For free-for-all and objective modes.
+   */
+  open?: boolean;
+  /** A plain ground under the sky: no wood floor, roof, stripes or banners. Render only. */
+  bare?: boolean;
   /** Decorative basketball markings under the dodgeball lines (render only). */
   basketballLines?: boolean;
   /**
@@ -35,10 +44,22 @@ export interface ArenaDef {
    * Omitted (or none for a team): spread along that team's back court line.
    */
   spawns?: SpawnPoint[];
+  /** Where balls start, in order, wrapping. Omitted or empty: a row along the centerline. */
+  ballSpawns?: MapPoint[];
+  /** Flag stands for Capture the Flag. Drawn, but no rule uses them until that mode exists. */
+  flags?: FlagStand[];
 }
 
-/** yaw 0 faces +x (toward Red's end), as the sim's viewDir. */
-export interface SpawnPoint { team: 0 | 1; x: number; z: number; yaw: number }
+/** A spot on a surface: `y` is the height of that surface, 0 (the ground) when omitted. */
+export interface MapPoint { x: number; y?: number; z: number }
+
+/**
+ * yaw 0 faces +x (toward Red's end), as the sim's viewDir. Team 2 is anyone:
+ * used in open arenas by a team that has no points of its own.
+ */
+export interface SpawnPoint extends MapPoint { team: 0 | 1 | 2; yaw: number }
+
+export interface FlagStand extends MapPoint { team: 0 | 1 }
 
 /** x of the centerline at a given z (§5.1). */
 export function centerlineX(arena: ArenaDef, z: number): number {

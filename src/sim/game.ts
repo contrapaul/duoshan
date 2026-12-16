@@ -80,8 +80,13 @@ export function createGame(opts: GameOptions): GameState {
 
 /** The map's own spawn point for this player, if the map sets any for its team. */
 function mapSpawn(state: GameState, p: Player): SpawnPoint | undefined {
-  const own = (state.arena.spawns ?? []).filter((s) => s.team === p.team);
-  if (own.length === 0) return undefined;
+  const all = state.arena.spawns ?? [];
+  const own = all.filter((s) => s.team === p.team);
+  if (own.length === 0) {
+    // "Anyone" points only make sense where no half belongs to a team.
+    const any = state.arena.open ? all.filter((s) => s.team === 2) : [];
+    return any[p.id % Math.max(1, any.length)];
+  }
   const idx = state.players.filter((q) => q.team === p.team).indexOf(p);
   return own[idx % own.length];
 }
@@ -92,7 +97,7 @@ function spawnYaw(state: GameState, p: Player): number {
 
 function spawnPoint(state: GameState, p: Player): Vec3 {
   const s = mapSpawn(state, p);
-  if (s) return v3(s.x, 0, s.z);
+  if (s) return v3(s.x, s.y ?? 0, s.z);
   const teamPlayers = state.players.filter((q) => q.team === p.team);
   const idx = teamPlayers.indexOf(p);
   const n = teamPlayers.length;
@@ -119,7 +124,7 @@ export function resetRound(state: GameState): void {
   const hw = state.arena.court.halfWidth - 0.5;
   state.balls = state.ballTypes.map((type, i) => ({
     id: i, type,
-    pos: ballSpawn(state.arena, BALLS[type].radius, n === 1 ? 0 : -hw + (2 * hw * i) / (n - 1)),
+    pos: ballSpawn(state.arena, BALLS[type].radius, i, n === 1 ? 0 : -hw + (2 * hw * i) / (n - 1)),
     vel: v3(), state: 'rest', holder: -1, thrower: -1, throwerTeam: -1, hits: [], deflectedBy: -1, flags: [], near: [], dodged: [], bounces: 0, hist: [],
   }));
   state.firstKoThisRound = false;
@@ -128,8 +133,17 @@ export function resetRound(state: GameState): void {
   state.outCounter = 0;
 }
 
-/** Balls start on the centerline. */
-function ballSpawn(arena: ArenaDef, r: number, z: number): Vec3 {
+/** Balls start on the map's own ball starts, or else in a row along the centerline. */
+function ballSpawn(arena: ArenaDef, r: number, i: number, z: number): Vec3 {
+  const pads = arena.ballSpawns;
+  if (pads?.length) {
+    const s = pads[i % pads.length]!;
+    // More balls than starts: the extra ones sit beside the first, not inside it.
+    const lap = Math.floor(i / pads.length);
+    const a = lap * 2.4;
+    const d = lap ? 0.7 : 0;
+    return v3(s.x + Math.cos(a) * d, (s.y ?? 0) + r, s.z + Math.sin(a) * d);
+  }
   return v3(centerlineX(arena, z), r, z);
 }
 
@@ -168,8 +182,9 @@ export function shieldUp(state: GameState, p: Player): boolean {
 /** Opponents are on the other half of the court; the centerline sign for a team. */
 export const teamSign = (team: Team): number => (team === 0 ? -1 : 1);
 
-/** How far a point is inside a team's own half (negative = over the centerline). */
+/** How far a point is inside a team's own half (negative = over the centerline). An open arena is everyone's half. */
 export function sideDepth(state: GameState, team: Team, x: number, z: number): number {
+  if (state.arena.open) return Infinity;
   return (x - centerlineX(state.arena, z)) * teamSign(team);
 }
 
@@ -227,7 +242,7 @@ export function step(state: GameState, inputs: readonly PlayerInput[]): SimEvent
     // §5.1 overtime: round game time shrinks the back line from overtimeStart.
     state.roundT += state.dt;
     const half = state.arena.court.halfLength;
-    if (state.roundT >= RULES.overtimeStart) {
+    if (state.roundT >= RULES.overtimeStart && !state.arena.open) {
       state.backLine = Math.max(RULES.overtimeMinBackLine, half - RULES.overtimeShrinkRate * (state.roundT - RULES.overtimeStart));
     } else {
       state.backLine = half;
@@ -496,6 +511,12 @@ function collidePlayerWorld(state: GameState, p: Player, prevY: number): void {
     if (d2 >= r * r) continue;
     // Step up onto low boxes, or land on them from above.
     const stepUp = b.max.y - p.pos.y;
+    // Jumping into the underside of a bridge or platform stops you, it does not push you out sideways.
+    if (p.vel.y > 0 && prevY + h <= b.min.y + 0.05) {
+      p.pos.y = b.min.y - h;
+      p.vel.y = 0;
+      continue;
+    }
     if ((stepUp <= 0.35 || prevY >= b.max.y - 0.05) && p.vel.y <= 0.5) {
       p.pos.y = b.max.y;
       if (p.vel.y < 0) p.vel.y = 0;
@@ -531,6 +552,12 @@ function collidePlayerWorld(state: GameState, p: Player, prevY: number): void {
       trip(state, p, 'wall', v3(nx * 2, 1.5, nz * 2));
     }
   }
+  // The edge of the ground holds you in where a map has no wall there.
+  const { minX, maxX, minZ, maxZ } = state.arena.bounds;
+  if (p.pos.x < minX + r) { p.pos.x = minX + r; p.vel.x = Math.max(0, p.vel.x); }
+  if (p.pos.x > maxX - r) { p.pos.x = maxX - r; p.vel.x = Math.min(0, p.vel.x); }
+  if (p.pos.z < minZ + r) { p.pos.z = minZ + r; p.vel.z = Math.max(0, p.vel.z); }
+  if (p.pos.z > maxZ - r) { p.pos.z = maxZ - r; p.vel.z = Math.min(0, p.vel.z); }
 }
 
 function collidePlayers(state: GameState): void {
@@ -907,6 +934,7 @@ function substepBall(state: GameState, ball: Ball, sdt: number): boolean {
     envTouch(state, ball, Math.abs(ball.vel.y), 'wall');
   }
   for (const b of state.arena.boxes) collideBallBox(state, ball, b);
+  collideBallEdge(state, ball);
   collideBallPlayers(state, ball);
   return false;
 }
@@ -934,6 +962,22 @@ function collideBallBox(state: GameState, ball: Ball, b: Box): void {
     ball.vel = sub(ball.vel, scale(n, (1 + def.restitution) * vn));
     ball.vel = scale(ball.vel, 0.95);
     envTouch(state, ball, -vn, n.y > 0.7 ? 'floor' : 'wall');
+  }
+}
+
+/** Balls bounce off the edge of the ground where a map has no wall there. */
+function collideBallEdge(state: GameState, ball: Ball): void {
+  const def = BALLS[ball.type];
+  const b = state.arena.bounds;
+  for (const [k, lo, hi] of [['x', b.minX, b.maxX], ['z', b.minZ, b.maxZ]] as const) {
+    const at = clamp(ball.pos[k], lo + def.radius, hi - def.radius);
+    const out = ball.pos[k] - at;
+    ball.pos[k] = at;
+    if (out * ball.vel[k] > 0) {
+      const impact = Math.abs(ball.vel[k]);
+      ball.vel[k] *= -def.restitution;
+      envTouch(state, ball, impact, 'wall');
+    }
   }
 }
 

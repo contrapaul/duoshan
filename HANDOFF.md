@@ -2,6 +2,18 @@
 
 *Status as of 2026-10-21 (Phase 0 and 1 complete; Phase 2 next). Read this first, then `PROJECT_PLAN.md` (the source of truth for design and architecture) and `CLAUDE.md` (coding guidelines).*
 
+## 2026-12-16: map builder starts on bare ground; arenas without a centre line
+
+- **Asked:** the builder always loads the existing map; it should load ground to build on. Review dart's builder, which is far more robust. Arenas without centre lines must be possible (free for all, capture the flag).
+- **Cause:** `newMap()` copied Full Court, and `buildGym` drew the gym's roof, stripes, banners and court lines on every map.
+- **Map format:** optional `open`, `bare`, `ballSpawns`, `flags`, box `colour`, spawn `y` and spawn team 2 (anyone). Old maps load unchanged.
+- **Rules:** open arenas have no line knockouts and no overtime shrink. The ground's edge stops players and balls where there is no wall. Jumping into the underside of a platform stops you instead of pushing you out sideways.
+- **Bots on open arenas:** hold a distance and circle; give up on a ball they cannot get nearer to for 1.5 s. Longest spell without a throw over 64 bot matches on four arena shapes: 276 s before that, 16 s after. They do not find routes.
+- **Builder:** rewritten around tools and selections (`docs/editor.md`). Also fixed: Cmd keys did nothing on a Mac, the wheel zoomed the wrong way, spawn arrows pointed the mirrored way, signs snapped to end walls faced into the wall.
+- **Checked:** 214 tests. A headless browser drove the builder with real mouse and keys, then played the map. Full Court before and after: identical picture, identical play over 1022 ticks. Local Worker: room-check and net-check OK.
+- **Not built:** free-for-all and Capture the Flag rules (open arenas play as two teams; flags are drawn only), custom maps online, ramps.
+- **Not checked:** building by hand on a real screen; speed with several hundred boxes.
+
 ## 2026-12-10 (evening): faster charge, walk-over pickup, smoother camera
 
 - **Asked:** charge shots twice as fast; pick up a ball by walking over it with hands free; a smoother camera. The new movement is approved. The map builder is at https://duoshan.contrapaul.com/editor.

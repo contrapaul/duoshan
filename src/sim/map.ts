@@ -12,6 +12,7 @@ export const MAP_VERSION = 1;
 export const MAP_LIMITS = {
   boxes: 400,
   spawnsPerTeam: 16,
+  ballSpawns: 32,
   signs: 32,
   images: 16,
   /** Length of one image's data URL (about 300 KB of picture). */
@@ -56,11 +57,15 @@ export function mapFromArena(a: ArenaDef): MapDoc {
   return { ...structuredClone(a), version: MAP_VERSION, spawns: structuredClone(a.spawns ?? []), signs: [], images: {} };
 }
 
-/** What the referee needs: collision, court, centerline and spawns. */
+/** What the referee needs (collision, court, centerline, spawns) plus the few render hints an arena carries. */
 export function toArena(m: MapDoc): ArenaDef {
   const a: ArenaDef = { id: m.id, name: m.name, court: m.court, bounds: m.bounds, boxes: m.boxes, spawns: m.spawns };
   if (m.centerline) a.centerline = m.centerline;
   if (m.basketballLines) a.basketballLines = m.basketballLines;
+  if (m.open) a.open = true;
+  if (m.bare) a.bare = true;
+  if (m.ballSpawns) a.ballSpawns = m.ballSpawns;
+  if (m.flags) a.flags = m.flags;
   return structuredClone(a);
 }
 
@@ -96,6 +101,7 @@ export function validateMap(input: unknown): MapResult {
       const ok = obj(lo) && obj(hi) && [lo.x, lo.z, hi.x, hi.z].every((v) => inHall(v, L.halfExtent + 2))
         && inHall(lo.y, L.height) && inHall(hi.y, L.height);
       if (!ok) { e.push(`box ${i}: corners are invalid`); return; }
+      if (x.colour !== undefined && (typeof x.colour !== 'string' || !/^#[0-9a-f]{6}$/i.test(x.colour))) e.push(`box ${i}: colour must look like #a1b2c3`);
       if ((lo.x as number) >= (hi.x as number) || (lo.y as number) >= (hi.y as number) || (lo.z as number) >= (hi.z as number)) e.push(`box ${i}: min must be below max on every axis`);
     });
   }
@@ -106,16 +112,34 @@ export function validateMap(input: unknown): MapResult {
     else for (let i = 1; i < pts.length; i++) if ((pts[i] as { z: number }).z < (pts[i - 1] as { z: number }).z) { e.push('centerline points must be sorted by z'); break; }
   }
 
+  for (const k of ['open', 'bare']) if (m[k] !== undefined && typeof m[k] !== 'boolean') e.push(`${k} must be true or false`);
+
+  /** A spot in the hall, at or above the ground. */
+  const spot = (s: Record<string, unknown>) => obj(b) && num(s.x) && num(s.z) && s.x >= (b.minX as number) && s.x <= (b.maxX as number)
+    && s.z >= (b.minZ as number) && s.z <= (b.maxZ as number) && (s.y === undefined || (num(s.y) && s.y >= 0 && s.y < (b.height as number)));
+
   if (!Array.isArray(m.spawns)) e.push('spawns must be a list');
   else {
-    for (const team of [0, 1]) {
+    for (const team of [0, 1, 2]) {
       const n = m.spawns.filter((s: unknown) => obj(s) && s.team === team).length;
       if (n > L.spawnsPerTeam) e.push(`too many spawn points for team ${team} (${n} of ${L.spawnsPerTeam})`);
     }
     m.spawns.forEach((s: unknown, i) => {
-      if (!obj(s) || (s.team !== 0 && s.team !== 1) || !num(s.yaw) || !obj(b)) { e.push(`spawn ${i}: invalid`); return; }
-      if (!num(s.x) || !num(s.z) || s.x < (b.minX as number) || s.x > (b.maxX as number) || s.z < (b.minZ as number) || s.z > (b.maxZ as number)) e.push(`spawn ${i}: outside the hall`);
+      if (!obj(s) || (s.team !== 0 && s.team !== 1 && s.team !== 2) || !num(s.yaw)) { e.push(`spawn ${i}: invalid`); return; }
+      if (!spot(s)) e.push(`spawn ${i}: outside the hall`);
     });
+  }
+
+  if (m.ballSpawns !== undefined) {
+    if (!Array.isArray(m.ballSpawns) || m.ballSpawns.length > L.ballSpawns) e.push(`ball starts must be a list of at most ${L.ballSpawns}`);
+    else m.ballSpawns.forEach((s: unknown, i) => { if (!obj(s) || !spot(s)) e.push(`ball start ${i}: outside the hall`); });
+  }
+  if (m.flags !== undefined) {
+    if (!Array.isArray(m.flags)) e.push('flags must be a list');
+    else {
+      m.flags.forEach((s: unknown, i) => { if (!obj(s) || (s.team !== 0 && s.team !== 1) || !spot(s)) e.push(`flag ${i}: invalid or outside the hall`); });
+      for (const team of [0, 1]) if (m.flags.filter((s: unknown) => obj(s) && s.team === team).length > 1) e.push(`only one ${team ? 'Red' : 'Blue'} flag per map`);
+    }
   }
 
   const images = m.images;
