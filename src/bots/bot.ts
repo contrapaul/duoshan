@@ -6,7 +6,7 @@
  * block or dodge made once when the bot "notices" the throw.
  */
 import { centerlineX } from '../sim/arena';
-import { eyePos, findPickup, sideDepth, teamSign } from '../sim/game';
+import { carriedFlag, eyePos, findPickup, flagHome, harmless, hostile, sideDepth, teamSign } from '../sim/game';
 import { angleDiff, clamp, dist, distXZ, dot, len, norm, rightDir, sub, v3, viewDir, type Vec3 } from '../sim/math';
 import { nextFloat, nextGauss, type Rng } from '../sim/rng';
 import { BALLS, GRAVITY, HANDLING, PLAYER } from '../sim/tuning';
@@ -39,7 +39,7 @@ export interface BotBrain {
   wanderX: number;
   errYaw: number;
   errPitch: number;
-  /** Open arenas: the ball being fetched, how close it has got, and for how long it has got no closer. */
+  /** Open arenas: the ball being fetched (or FLAG_GOAL), how close it has got, and for how long it has got no closer. */
   chase: { ball: number; best: number; t: number };
   /** Open arenas: balls given up on, and the time until which to leave them. */
   skip: Map<number, number>;
@@ -56,6 +56,8 @@ export function createBrain(p: Player, difficulty: Difficulty, seed: number): Bo
 }
 
 const DT = 1 / 60;
+/** `chase.ball` while walking to a flag or a stand instead of a ball. */
+const FLAG_GOAL = -2;
 
 export function botInput(state: GameState, p: Player, brain: BotBrain): PlayerInput {
   const skill = SKILL[brain.difficulty];
@@ -84,6 +86,9 @@ export function botInput(state: GameState, p: Player, brain: BotBrain): PlayerIn
     brain.strafeT = 0.6 + nextFloat(brain.rng) * 1.2;
     brain.wanderX = 2.5 + nextFloat(brain.rng) * 4;
   }
+
+  const carrying = !!carriedFlag(state, p);
+  const goal = flagGoal(state, p);
 
   // 1. Threats: incoming live balls from the other team.
   const threat = findThreat(state, p, chest, brain, skill.react);
@@ -122,6 +127,7 @@ export function botInput(state: GameState, p: Player, brain: BotBrain): PlayerIn
         wish = norm(v3(x - p.pos.x, 0, brain.strafe * 3));
       }
       const range = def.type === 'heavy' ? 11 : 17;
+      if (goal) wish = walkTo(p, brain, goal); // throw on the way
       const aligned = Math.abs(angleDiff(brain.yaw, aim.yaw + brain.errYaw)) < 0.08;
       if (distXZ(p.pos, target.pos) < range && aligned) {
         if (!brain.primary && brain.holdT === 0) {
@@ -140,9 +146,13 @@ export function botInput(state: GameState, p: Player, brain: BotBrain): PlayerIn
     return finish(state, p, brain, wish, sprint, crouch, jump, primary, secondary, undefined);
   } else {
     // 3. Empty-handed: go get the nearest free ball on our side.
-    const ball = nearestFreeBall(state, p, brain);
+    const ball = goal || carrying ? undefined : nearestFreeBall(state, p, brain);
     if (state.arena.open && ball) giveUpIfStuck(state, p, brain, ball);
-    if (brain.detour.t > 0) {
+    if (goal) {
+      wish = walkTo(p, brain, goal);
+      lookAt = v3(p.pos.x + wish.x * 6, p.pos.y + 1.2, p.pos.z + wish.z * 6);
+      sprint = distXZ(goal, p.pos) > 3 && p.stamina > 1;
+    } else if (brain.detour.t > 0) {
       brain.detour.t -= DT;
       wish = v3(brain.detour.x, 0, brain.detour.z);
       lookAt = v3(p.pos.x + wish.x * 6, p.pos.y + 1.2, p.pos.z + wish.z * 6);
@@ -165,6 +175,37 @@ export function botInput(state: GameState, p: Player, brain: BotBrain): PlayerIn
     }
   }
   return finish(state, p, brain, wish, sprint, crouch, jump, primary, secondary, lookAt);
+}
+
+/**
+ * Capture the Flag: where this bot should be walking, if anywhere. A carrier goes home. The nearest teammate
+ * returns a dropped flag. Every second player on a team goes for the enemy flag; the rest play the ball.
+ */
+function flagGoal(state: GameState, p: Player): Vec3 | undefined {
+  if (state.mode !== 'ctf') return undefined;
+  const own = state.flags[p.team]!;
+  const enemy = state.flags[1 - p.team]!;
+  if (enemy.carrier === p.id) {
+    // Cannot score yet: stay near the stand without standing still on it.
+    return flagHome(own) || state.suddenDeath || distXZ(p.pos, own.home) > 6 ? own.home : undefined;
+  }
+  const mates = state.players.filter((q) => q.team === p.team);
+  if (own.dropT > 0) {
+    const near = mates.filter((q) => q.life === 'active' && q.id !== enemy.carrier)
+      .sort((a, b) => distXZ(a.pos, own.pos) - distXZ(b.pos, own.pos))[0];
+    if (near === p) return own.pos;
+  }
+  return enemy.carrier < 0 && mates.indexOf(p) % 2 === 0 ? enemy.pos : undefined;
+}
+
+/** Straight to a spot, walking off another way for a moment when something is in the way. */
+function walkTo(p: Player, brain: BotBrain, to: Vec3): Vec3 {
+  if (brain.detour.t > 0) {
+    brain.detour.t -= DT;
+    return v3(brain.detour.x, 0, brain.detour.z);
+  }
+  noProgress(brain, FLAG_GOAL, distXZ(to, p.pos));
+  return norm(v3(to.x - p.pos.x, 0, to.z - p.pos.z));
 }
 
 /** Open arenas: hold about `want` metres from an opponent while moving round them. */
@@ -245,7 +286,7 @@ function findThreat(
 ): { ball: Ball; tHit: number; plan: Plan } | undefined {
   let best: { ball: Ball; tHit: number; plan: Plan } | undefined;
   for (const ball of state.balls) {
-    if (ball.state !== 'live' || ball.throwerTeam === p.team || ball.hits.includes(p.id)) {
+    if (ball.state !== 'live' || harmless(state, ball, p) || ball.hits.includes(p.id)) {
       if (ball.state !== 'live') brain.seen.delete(ball.id);
       continue;
     }
@@ -262,7 +303,7 @@ function findThreat(
       const def = BALLS[ball.type];
       const skill = SKILL[brain.difficulty];
       const roll = nextFloat(brain.rng);
-      const plan: Plan = p.held < 0 && def.catchable && roll < skill.catchP ? 'catch'
+      const plan: Plan = carriedFlag(state, p) ? 'dodge' : p.held < 0 && def.catchable && roll < skill.catchP ? 'catch'
         : p.held >= 0 && !def.breaksShield && roll < skill.blockP ? 'block' : 'dodge';
       seen = { at: state.time, plan, throwTick: ball.thrower };
       brain.seen.set(ball.id, seen);
@@ -274,12 +315,15 @@ function findThreat(
 }
 
 function pickTarget(state: GameState, p: Player, brain: BotBrain): Player | undefined {
+  // Whoever has your flag comes first.
+  const thief = state.mode === 'ctf' ? state.players[state.flags[p.team]!.carrier] : undefined;
+  if (thief) return thief;
   const current = state.players[brain.target];
-  if (current && current.team !== p.team && current.life !== 'out' && nextFloat(brain.rng) > 0.01) return current;
+  if (current && hostile(state, current, p) && current.life !== 'out' && nextFloat(brain.rng) > 0.01) return current;
   let best: Player | undefined;
   let bestD = Infinity;
   for (const q of state.players) {
-    if (q.team === p.team || q.life === 'out') continue;
+    if (!hostile(state, q, p) || q.life === 'out') continue;
     const d = dist(q.pos, p.pos) + nextFloat(brain.rng) * 3;
     if (d < bestD) { bestD = d; best = q; }
   }
@@ -289,15 +333,19 @@ function pickTarget(state: GameState, p: Player, brain: BotBrain): Player | unde
 
 /** Bots walk straight at a ball. If cover keeps them from it, leave that ball for a while and walk off another way. */
 function giveUpIfStuck(state: GameState, p: Player, brain: BotBrain, ball: Ball): void {
+  if (noProgress(brain, ball.id, distXZ(ball.pos, p.pos))) brain.skip.set(ball.id, state.time + 5);
+}
+
+/** True when a bot has got no nearer to what it is chasing for 1.5 s; it then starts a detour. */
+function noProgress(brain: BotBrain, chasing: number, d: number): boolean {
   const c = brain.chase;
-  const d = distXZ(ball.pos, p.pos);
-  if (c.ball !== ball.id || d < c.best - 0.25) { c.ball = ball.id; c.best = d; c.t = 0; return; }
+  if (c.ball !== chasing || d < c.best - 0.25) { c.ball = chasing; c.best = d; c.t = 0; return false; }
   c.t += DT;
-  if (c.t < 1.5) return;
-  brain.skip.set(ball.id, state.time + 5);
+  if (c.t < 1.5) return false;
   const a = nextFloat(brain.rng) * Math.PI * 2;
   brain.detour = { x: Math.cos(a), z: Math.sin(a), t: 1 + nextFloat(brain.rng) * 1.5 };
   c.ball = -1;
+  return true;
 }
 
 function nearestFreeBall(state: GameState, p: Player, brain: BotBrain): Ball | undefined {
@@ -311,7 +359,7 @@ function nearestFreeBall(state: GameState, p: Player, brain: BotBrain): Ball | u
     if ((brain.skip.get(b.id) ?? 0) > state.time) continue;
     const d = distXZ(b.pos, p.pos);
     // Prefer balls nobody else on our team is closer to.
-    const mateCloser = state.players.some((q) => q !== p && q.team === p.team && q.life === 'active' && q.held < 0 && distXZ(q.pos, b.pos) < d - 1);
+    const mateCloser = state.players.some((q) => q !== p && !hostile(state, q, p) && q.life === 'active' && q.held < 0 && distXZ(q.pos, b.pos) < d - 1);
     const score = d + (mateCloser ? 6 : 0);
     if (score < bestD) { bestD = score; best = b; }
   }

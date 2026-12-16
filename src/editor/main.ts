@@ -476,7 +476,7 @@ function renderInspector() {
     add(
       textField('Name', m.name, (v) => set(editor.setName(v))),
       selectField('Arena type', [['open', 'Open: no centre line'], ['court', 'Court: two halves']], m.open ? 'open' : 'court', (v) => set(editor.setOpen(v === 'open'))),
-      muted(m.open ? 'Anyone can go anywhere. For free for all, flags and other objectives.' : 'Crossing the centre line puts you out. For Classic.'),
+      muted(m.open ? 'Anyone can go anywhere. For teams, free-for-all, or Capture the Flag (needs both flags).' : 'Crossing the centre line puts you out. For Classic.'),
       row(numField('Ground length', length, (v) => set(editor.setGround(v, width, g.height)), 1), numField('Ground width', width, (v) => set(editor.setGround(length, v, g.height)), 1)),
       numField(m.bare ? 'Sky height (balls bounce off it)' : 'Roof height', g.height, (v) => set(editor.setGround(length, width, v)), 1),
     );
@@ -543,7 +543,7 @@ function renderInspector() {
     );
   } else if (ref.kind === 'flag') {
     inspectorTitle.textContent = `${(p as FlagStand).team ? 'Red' : 'Blue'} flag`;
-    add(muted('Capture the Flag is not built yet. The flag is saved with the map and drawn in the game, but nobody can take it.'));
+    add(muted('Capture the Flag needs an open arena and both flags. Teams score at their own stand.'));
   } else inspectorTitle.textContent = 'Ball start';
   add(row(numField('X', p.x, (v) => patch({ x: v })), numField('Up', p.y ?? 0, (v) => patch({ y: v })), numField('Z', p.z, (v) => patch({ z: v }))));
   common();
@@ -642,7 +642,7 @@ function helpContent() {
     <li><b>Select:</b> click. Shift and click adds more. Esc lets go.</li>
     <li><b>Change:</b> 1 moves with the arrows, 2 pulls a box's faces. Arrow keys nudge, Page Up and Page Down raise and lower, Shift goes further. R turns a quarter turn. G turns the grid on or off.</li>
     <li><b>Ctrl or Cmd with:</b> Z undo, Shift+Z redo, C copy, V paste, D duplicate, S save. Delete removes.</li>
-    <li><b>Arena type</b> (click empty ground): Court has a centre line. Open has none, for free for all and flags.</li>
+    <li><b>Arena type</b> (click empty ground): Court has a centre line. Open has none, for free-for-all and Capture the Flag. Play asks which.</li>
     <li><b>Climbing:</b> players walk up steps of 0.35 m or less, and can jump onto things up to 0.9 m high. The Stairs tool makes steps they can walk.</li>
     <li>Maps save in this browser by themselves. Export makes a file to share.</li>
   </ul>`;

@@ -5,7 +5,7 @@
 import { cameraFeel, newFeelState, type CamOffset } from './camfeel';
 import * as THREE from 'three';
 import { spectatorSeats, type Seat } from '../sim/arena';
-import { eyePos } from '../sim/game';
+import { eyePos, flagHome, hostile } from '../sim/game';
 import { lerp, rightDir, v3, viewDir } from '../sim/math';
 import { BALLS, PLAYER, RULES } from '../sim/tuning';
 import type { Ball, GameState, Player, SimEvent } from '../sim/types';
@@ -29,6 +29,8 @@ const IDLE_ANIM: AnimInput = {
 };
 
 const OPPONENT = 0xff2d2d;
+/** Free-for-all has no team outlines (§4.6): everyone else gets the same quiet grey. */
+const NEUTRAL = 0xd0d4da;
 
 export interface Snap {
   players: { x: number; y: number; z: number }[];
@@ -88,9 +90,9 @@ export class GameView {
     this.ragdollWorld = rw;
     buildGym(this.scene, state.arena, quality);
     this.seats = [spectatorSeats(state.arena, 0), spectatorSeats(state.arena, 1)];
-    const localTeam = state.players[local]?.team ?? 0;
+    const me = state.players[local] ?? state.players[0]!;
     for (const p of state.players) {
-      const c = createCharacter(p.id * 13 + 5, p.team === localTeam ? TEAMMATE : OPPONENT);
+      const c = createCharacter(p.id * 13 + 5, state.mode === 'ffa' ? NEUTRAL : hostile(state, p, me) ? OPPONENT : TEAMMATE);
       if (p.id === local) setOutline(c, null);
       this.scene.add(c.root);
       this.chars.push(c);
@@ -186,7 +188,7 @@ export class GameView {
       if (rd.kind === 'trip') {
         if (p.life === 'tripped') this.ragdollWorld.pin(rd.r, p.pos.x, p.pos.z);
         else { this.ragdollWorld.remove(rd.r); this.ragdolls.delete(id); }
-      } else if (p.life !== 'out' || rd.r.age > RULES.koRagdollSeconds) {
+      } else if (p.life !== 'out' || rd.r.age > (state.mode === 'classic' ? RULES.koRagdollSeconds : RULES.respawn)) {
         this.ragdollWorld.remove(rd.r);
         this.ragdolls.delete(id);
       }
@@ -202,6 +204,7 @@ export class GameView {
   render(state: GameState, prev: Snap, alpha: number, dt: number, look: { yaw: number; pitch: number }, pred?: { local?: { x: number; y: number; z: number }; players?: ({ x: number; y: number; z: number; yaw: number } | undefined)[]; balls?: ({ x: number; y: number; z: number } | undefined)[] }): void {
     const local = state.players[this.local]!;
     for (const p of state.players) this.drawPlayer(state, p, prev.players[p.id]!, alpha, dt, look, p.id === this.local ? pred?.local : pred?.players?.[p.id]);
+    this.drawFlags(state);
     state.balls.forEach((b, i) => this.drawBall(b, prev.balls[i]!, alpha, state, pred?.balls?.[b.id]));
     this.placeCamera(state, local, prev.players[local.id]!, alpha, look, dt, pred?.local);
     // Overtime: show each team's back line wherever the referee says it is.
@@ -271,6 +274,24 @@ export class GameView {
     });
     // Blink during spawn protection.
     if (p.protectT > 0) c.root.visible = Math.floor(p.protectT * 10) % 2 === 0;
+  }
+
+  /** Capture the Flag: each flag on its stand, on its carrier's back, or lying where it was dropped. */
+  private drawFlags(state: GameState): void {
+    for (const f of state.flags) {
+      const m = this.scene.getObjectByName(`flag${f.team}`)!;
+      const c = this.chars[f.carrier];
+      m.visible = !(c && f.carrier === this.local && !this.thirdPerson);
+      m.rotation.set(0, 0, 0);
+      if (c) {
+        const back = viewDir(c.root.rotation.y, 0);
+        m.position.set(c.root.position.x - back.x * 0.25 - f.home.x, c.root.position.y + 0.3 - f.home.y, c.root.position.z - back.z * 0.25 - f.home.z);
+        m.rotation.y = c.root.rotation.y + Math.PI; // the pennant streams out behind
+      } else {
+        m.position.set(f.pos.x - f.home.x, f.pos.y - f.home.y, f.pos.z - f.home.z);
+        if (!flagHome(f)) m.rotation.z = 1.1;
+      }
+    }
   }
 
   private diveClock(p: Player, dt: number): { t: number; heading: number } | undefined {
@@ -373,7 +394,10 @@ export class GameView {
     }
     // Spectating from your bleacher seat (§9.4): you can look around, not move.
     const seat = me.life === 'out' ? this.seatFor(state, me) : undefined;
+    // No bleachers on this map: follow someone still in, from behind, looking where you like.
+    const watched = me.life === 'out' && !seat ? state.players.find((p) => p.life !== 'out') : undefined;
     const pos = seat ? { x: seat.x, y: seat.y, z: seat.z }
+      : watched ? { ...watched.pos }
       : (selfPred ?? { x: lerp(prev.x, me.pos.x, alpha), y: lerp(prev.y, me.pos.y, alpha), z: lerp(prev.z, me.pos.z, alpha) });
     let eye = seat ? v3(seat.x, seat.y + SEATED_EYE, seat.z) : eyePos({ ...me, pos });
     if (!seat) {
@@ -423,7 +447,7 @@ export class GameView {
         eye = v3(eye.x + (Math.random() - 0.5) * a, eye.y + (Math.random() - 0.5) * a, eye.z + (Math.random() - 0.5) * a);
       }
     }
-    if (this.thirdPerson) {
+    if (this.thirdPerson || watched) {
       const b = state.arena.bounds;
       const at = new THREE.Vector3(eye.x, eye.y, eye.z);
       // Jump straight there after a respawn or a change of view.

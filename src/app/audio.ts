@@ -71,6 +71,10 @@ export function playEvents(events: SimEvent[], local: number, timeScale = 1): vo
       case 'target_hit': tone(880, 0.2, 0.3, 'triangle'); setTimeout(() => tone(1320, 0.5, 0.3, 'triangle'), 120); break;
       case 'trip': tone(200, 0.3, 0.3, 'sawtooth', 0.4); break;
       case 'round_start': tone(2100, 0.5, 0.15, 'sine'); break;
+      case 'flag_take': tone(660, 0.15, 0.2, 'triangle'); setTimeout(() => tone(990, 0.2, 0.2, 'triangle'), 90); break;
+      case 'flag_drop': tone(330, 0.25, 0.2, 'triangle', 0.6); break;
+      case 'last_stand': tone(2100, 0.5, 0.15, 'sine'); break;
+      case 'capture':
       case 'round_end': tone(520, 0.2, 0.2); setTimeout(() => tone(780, 0.35, 0.2), 180); break;
       default: break;
     }

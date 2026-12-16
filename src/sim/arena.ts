@@ -46,7 +46,7 @@ export interface ArenaDef {
   spawns?: SpawnPoint[];
   /** Where balls start, in order, wrapping. Omitted or empty: a row along the centerline. */
   ballSpawns?: MapPoint[];
-  /** Flag stands for Capture the Flag. Drawn, but no rule uses them until that mode exists. */
+  /** Flag stands for Capture the Flag, one per team. */
   flags?: FlagStand[];
 }
 

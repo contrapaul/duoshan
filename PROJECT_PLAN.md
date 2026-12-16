@@ -367,14 +367,14 @@ Identical to Classic, except that the camera is locked to first person. It gets 
 
 ### 5.3 Ultimate (free-for-all)
 
-`plans.md` describes Ultimate both as "last-man standing" and as "respawn after 6 seconds throughout the game". Proposed reconciliation **[DECISION]**:
+**Decided (owner, 2026-12-16):** brawl, then last stand. Built for offline practice on open maps; not online yet.
 
-- **Phase 1, Brawl (0:00–8:00):** free-for-all for up to 8 players with no centerline. A knockout gives the thrower points. Knocked-out players respawn after **6 s** at a random safe spawn point, away from nearby opponents.
-- **Phase 2, Last Stand (final 2:00, or earlier if the owner prefers):** respawns turn off. The last player standing earns a large bonus.
-- **Winner:** highest score at the end (knockouts plus the Last Stand bonus).
+- **Phase 1, Brawl (first 8:00):** free-for-all for up to 8 players with no centerline. Knocked-out players respawn after **6 s** at the spawn point furthest from everyone else. Any spawn on the map counts, whoever it is for. A map with fewer spawns than players also uses a ring of points around its edge.
+- **Phase 2, Last Stand (final 2:00):** respawns turn off. Players already waiting when it starts still return. The last player standing earns **+500** and the match ends.
+- **Winner:** highest score (the §6.1 points plus the Last Stand bonus). Equal scores: more knockouts wins, else a draw. If the clock runs out with several still in, nobody gets the bonus.
 - **Catches** knock out the thrower and give the catcher points. Nobody revives, because the mode has no teams.
-- Heavy and Speed balls are plentiful. Balls respawn at spawn pads if the number of dead balls drops too low.
-- Players wear the **exact uniform shown in their menu** (per spec). No team colours.
+- The ball mix is the one picked in the menu. A ball nobody has touched for **20 s** goes back to its start, because there are no rounds to reset the balls.
+- Players wear the **exact uniform shown in their menu** (per spec). No team colours: opponents have a light grey outline.
 
 ### 5.4 Practice (offline)
 - Single player versus bots in any arena and mode. It runs fully in the browser with no server needed (§13.4).
@@ -390,6 +390,20 @@ Identical to Classic, except that the camera is locked to first person. It gets 
 | Ultimate | — | — | — | ✅ |
 | Practice | ✅ | ✅ | ✅ | ✅ |
 
+Maps from the map builder: an open map plays Teams (Classic rules with no line), Ultimate, or Capture the Flag if it has both flags. A court map plays Classic.
+
+### 5.6 Capture the Flag
+
+**Decided (owner, 2026-12-16).** Built for offline practice on open maps with a Blue and a Red flag; not online yet.
+
+- **Taking:** touch the enemy flag at its stand, or where it was dropped.
+- **Carrying:** the flag takes both hands. You drop your ball, and cannot pick up, throw, catch or block. You can still sprint, dash, jump, slide and dive.
+- **Dropping:** a carrier who is knocked out or tripped drops the flag on the spot. Its own team sends it home by touching it, the enemy can take it again, and it goes home by itself after **15 s**.
+- **Scoring:** touch your own stand while carrying the enemy flag. Your own flag must be home.
+- **Winning:** first to **3** captures, or most captures after 10:00. If tied, the next capture wins, and your own flag need not be home.
+- **Knocked out:** back after **6 s** at your team's spawns. A catch knocks out the thrower and brings the first teammate out back after 1 s.
+- A ball nobody has touched for 20 s goes back to its start, as in Ultimate.
+
 ---
 
 ## 6. Scoring, Dodgecoins, and Progression
@@ -404,6 +418,8 @@ Identical to Classic, except that the camera is locked to first person. It gets 
 | Assist | 50 | Within 4 s before a teammate knocks out an opponent, you (a) tripped, pushed, or knocked down that opponent, or (b) forced them to drop a ball by catching it from them *(later)*. Or: your block deflected the ball that became a bounce-out. |
 | Round win | 100 | Each surviving *and* knocked-out member of the winning team |
 | Match win | 300 | Every member of the winning team |
+| Flag capture | 200 | Capture the Flag: the carrier who scores (§5.6) *(proposed)* |
+| Last Stand | 500 | Ultimate: the last player standing (§5.3) |
 | **Specials** (added on top of the knockout) | | |
 | Slide KO | +50 | You were sliding when you released the throw |
 | Airborne KO | +50 | You were airborne when you released the throw |
@@ -1215,7 +1231,7 @@ The owner's requests on 2026-11-30, and how the work is split. The build runs as
 - Slice 2c verified, with one fix: commit `f05c90e` had dropped the 30 Hz input timer without calling the new per-frame `sendInput()`, so online players sent no input. Fixed in `f08b0f1` (inputs per frame, local player and live balls drawn ahead of the snapshot in `src/net/predict.ts`), with tests for the prediction and the catch rewind. `room-check` passes.
 - `game.ts` was **not** split. Only the rules role writes the sim this round, so the ownership map does the job a split would have done. Split later if two roles need the sim at once.
 - The map format is frozen in `src/sim/map.ts`: an `ArenaDef` plus spawn points, signs and inline images (png, jpeg or webp data URLs, nothing fetched), with caps. Maps may set spawn points; round starts and revives use them. Built-in arenas stay as TypeScript and open in the builder as copies.
-- **Map builder round 2 (owner, 2026-12-16):** a new map is bare ground, not a copy of Full Court. The format gains optional fields (version stays 1, old maps load unchanged): `open` (no centerline, no line knockouts, no overtime shrink), `bare` (no gym look), `ballSpawns`, `flags`, a colour per box, a height on spawn points, and spawn team 2 for anyone. Open arenas play as two teams until Ultimate (§5.3) and Capture the Flag have rules. The builder takes dart's camera, face handles, multi-select and Problems list; what was left out is in `docs/editor.md`.
+- **Map builder round 2 (owner, 2026-12-16):** a new map is bare ground, not a copy of Full Court. The format gains optional fields (version stays 1, old maps load unchanged): `open` (no centerline, no line knockouts, no overtime shrink), `bare` (no gym look), `ballSpawns`, `flags`, a colour per box, a height on spawn points, and spawn team 2 for anyone. Open arenas play as two teams, Ultimate (§5.3) or Capture the Flag (§5.6). The builder takes dart's camera, face handles, multi-select and Problems list; what was left out is in `docs/editor.md`.
 - New `GameState` fields for the rules role: `matchClock`, `roundT`, `backLine`, `suddenDeath`; `match_end` carries a reason.
 - Overtime numbers (the plan gave only the 2:30 start): the back boundary moves in 0.1 m per game second, down to 3 m from the centerline. A player behind it is pushed forward, not knocked out.
 - Roles on the Spark: `editor` (map builder page), `signs` (sign meshes and picture scaling), `rules` (clock, overtime, sudden death, snapshot fields), `ui` (end-of-match screen, clock in the HUD, field of view, key bindings), `loadtest` (`tools/loadtest.mjs`). The V100s review each branch before it is merged. Skins and the dive wait for Q-M2 and Q-M3.
@@ -1364,7 +1380,7 @@ Priority **A** = needed before or during Phase 0. **B** = needed before the phas
 | Q-G2 | B | Does a ball that hits one player **stay live** and knock out a second (double KO)? Do **deflected (blocked)** balls stay live (bounce-outs)? | Yes to both |
 | Q-G3 | B | Should the real-dodgeball **"save"** rule exist (a teammate catches a ball that just hit you)? | Not in v1 |
 | Q-G4 | B | Max balls held at once: 1 or 2? | 1 |
-| Q-G5 | B | **Ultimate:** is the Brawl (respawns) → Last Stand (no respawns) reconciliation right? Or should it be pure deathmatch, or pure last-man-standing rounds? | Brawl 8 min + Last Stand 2 min |
+| Q-G5 | ✅ | **Ultimate:** Brawl 8 min with respawns, then Last Stand 2 min without (owner, 2026-12-16, §5.3). | Answered |
 | Q-G6 | B | Do bots fill to **6 total participants** (3v3)? | Yes |
 | Q-G7 | ✅ | Anti-stall: **no possession clock**, so players may hold a ball indefinitely (owner, 2026-09-30). Round overtime (shrinking court) remains the planned anti-stall rule. | — |
 | Q-G8 | B | Match timeout tiebreak: is sudden death OK? | Yes |
@@ -1442,6 +1458,7 @@ Priority **A** = needed before or during Phase 0. **B** = needed before the phas
 | Revive spawn delay / protection | 1.0 s / 1.0 s |
 | Ultimate respawn | 6 s |
 | Ultimate phases | Brawl 8:00, Last Stand 2:00 |
+| Capture the Flag | First to 3, dropped flag home after 15 s, respawn 6 s |
 | Dynamic line warning / grace | 3 s / 1.5 s |
 | Inflatable respawn | 30 s |
 | **Slow motion** | |

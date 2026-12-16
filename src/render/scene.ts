@@ -214,7 +214,7 @@ function gymDecor(scene: THREE.Scene, arena: ArenaDef): void {
   }
 }
 
-/** A flag stand: base, pole and pennant in the team's colour. */
+/** A flag stand: base, pole and pennant in the team's colour. The pole and pennant (`flag0`, `flag1`) can leave the base. */
 export function buildFlag(team: 0 | 1, x: number, y: number, z: number): THREE.Group {
   const g = new THREE.Group();
   const cloth = new THREE.MeshLambertMaterial({ color: team === 0 ? 0x2a6fd0 : 0xc83030, side: THREE.DoubleSide });
@@ -225,7 +225,10 @@ export function buildFlag(team: 0 | 1, x: number, y: number, z: number): THREE.G
   pole.position.y = 1.2;
   const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.55), cloth);
   flag.position.set(0.49, 2.08, 0);
-  g.add(base, pole, flag);
+  const loose = new THREE.Group();
+  loose.name = `flag${team}`;
+  loose.add(pole, flag);
+  g.add(base, loose);
   g.position.set(x, y, z);
   return g;
 }

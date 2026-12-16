@@ -153,6 +153,10 @@ export const RULES = {
    * will use their own value.
    */
   koRagdollSeconds: 5,
+  /** Free-for-all and Capture the Flag: seconds out before you come back. */
+  respawn: 6,
+  /** Free-for-all and Capture the Flag have no rounds to reset the balls: one untouched this long goes back to its start. */
+  idleBallSeconds: 20,
   spawnProtection: 1.0,
   /** Match length in real seconds (§5.1 match end). */
   matchSeconds: 600,
@@ -164,6 +168,23 @@ export const RULES = {
   overtimeMinBackLine: 3,
 };
 
+/** Free-for-all (PROJECT_PLAN.md §5.3). */
+export const FFA = {
+  maxPlayers: 8,
+  /** Match clock left when respawns stop: 8:00 of brawl, then 2:00 of last stand. */
+  lastStand: 120,
+};
+
+/** Capture the Flag (PROJECT_PLAN.md §5.6). */
+export const CTF = {
+  capturesToWin: 3,
+  /** A dropped flag goes home by itself after this long. */
+  returnSeconds: 15,
+  /** Touching a flag or your stand: this close, and no further above or below than this. */
+  touchRadius: 0.9,
+  touchHeight: 1.2,
+};
+
 /** In-match score (PROJECT_PLAN.md §6.1). */
 export const SCORE = {
   ko: 100,
@@ -171,6 +192,9 @@ export const SCORE = {
   block: 50,
   roundWin: 100,
   matchWin: 300,
+  capture: 200,
+  /** Free-for-all: the last one standing. */
+  lastStand: 500,
   special: { first: 50, double: 100, bounce_out: 75, slide: 50, airborne: 50, bank_shot: 50 } as Record<string, number>,
 };
 

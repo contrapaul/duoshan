@@ -19,6 +19,11 @@
           <option value="arena.offset_court" selected>Full Court: basketball size, stepped line</option>
           <option value="arena.classic_gym">Classic Gym (small)</option>
         </select></label>
+        <label id="mode-row" class="hidden">Mode <select id="opt-mode">
+          <option value="classic" selected>Teams: last team standing</option>
+          <option value="ffa">Ultimate: free-for-all, up to 8 players</option>
+          <option value="ctf">Capture the Flag</option>
+        </select></label>
         <label>Match <select id="opt-teamSize">
           <option value="3">3v3 (bots fill to 6)</option>
           <option value="5" selected>5v5</option>
@@ -116,7 +121,9 @@
       Holding a ball lets you block (hold right click or E to raise it as a shield); empty hands let you catch (click or E). Q throws too.<br />
       A target appears every 90 s: hit it for 12 s of slow motion and 100 Dodgecoins.<br />
       Glowing balls are live. Heavy (blue) balls can't be caught, and they knock a shield out of your hands. Speed (orange) balls still trip after bouncing.<br />
-      Cross the yellow centerline and you're out.
+      Cross the yellow centerline and you're out.<br />
+      <b>Ultimate:</b> everyone is an opponent. Back in after 6 s, until the last 2 minutes. Highest score wins.<br />
+      <b>Capture the Flag:</b> touch their flag to take it, then touch your own stand to score while your flag is home. A carrier's hands are full. Touch your dropped flag to send it home. First to 3.
     </div>
   </div>
   <script type="module" src="/src/app/main.ts"></script>

@@ -37,7 +37,7 @@ export function problemsOf(m: MapDoc): Problem[] {
   (m.flags ?? []).forEach((p, index) => {
     if (inBox(p.x, p.y ?? 0, p.z, 0.1, 1)) out.push({ text: `${TEAM[p.team]} flag is inside a box`, ref: { kind: 'flag', index } });
   });
-  if (m.flags?.length === 1) out.push({ text: `Only ${TEAM[m.flags[0]!.team]} has a flag`, ref: { kind: 'flag', index: 0 } });
+  if (m.flags?.length === 1) out.push({ text: `Only ${TEAM[m.flags[0]!.team]} has a flag: Capture the Flag needs both`, ref: { kind: 'flag', index: 0 } });
   const g = m.bounds;
   m.boxes.forEach((b, index) => {
     if (b.max.x <= g.minX || b.min.x >= g.maxX || b.max.z <= g.minZ || b.min.z >= g.maxZ) out.push({ text: `Box ${index + 1} is off the ground`, ref: { kind: 'box', index } });

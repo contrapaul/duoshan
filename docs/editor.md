@@ -12,7 +12,7 @@ arenas. See PROJECT_PLAN.md §15.2 for the plan. The Help button lists the keys.
 - **Signs:** pick a picture, then click the wall it hangs on.
 - **Change:** move with arrows, pull a box's faces, nudge, quarter turns, copy, paste, duplicate, colour, on one thing or many.
 - **Problems** lists what will play badly, such as a spawn inside a box.
-- Saves in the browser by itself 1 s after a change; Export and Import move a map as a file. Play opens it in practice.
+- Saves in the browser by itself 1 s after a change; Export and Import move a map as a file. Play opens it in practice; for an open map, the menu asks for the mode first.
 
 ## Rules a builder should know
 
@@ -20,12 +20,13 @@ arenas. See PROJECT_PLAN.md §15.2 for the plan. The Help button lists the keys.
 - Players walk up steps of 0.35 m or less and can jump onto things up to 0.9 m high. The Stairs tool climbs 0.25 m a step.
 - Boxes cannot be tilted: the referee only knows upright boxes (`src/sim/arena.ts`). So no ramps or round shapes.
 - Team spawns are used first. Anyone spawns are for a team with none, in open arenas only.
-- Bots walk straight at things. They give up on a ball they cannot reach, but they do not find routes.
+- Bots walk straight at things. They give up on a ball they cannot reach, but they do not find routes. Put flags where a bot can walk to them.
 
-## Not playable yet
+## Modes
 
-Open arenas play as two teams. Free-for-all (§5.3) and Capture the Flag have no
-rules yet; flags are saved and drawn only. Maps play in practice, not online.
+A court plays Classic. An open map plays as two teams, as Ultimate (free-for-all,
+§5.3), or as Capture the Flag (§5.6) once it has both flags. Ultimate uses every
+spawn on the map, so give it at least 8. Maps play in practice, not online.
 
 ## Files
 

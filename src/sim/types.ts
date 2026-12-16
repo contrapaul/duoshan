@@ -5,6 +5,20 @@ import type { BallType } from './tuning';
 
 export type Team = 0 | 1; // 0 = Blue (x < 0), 1 = Red (x > 0)
 
+/** Classic (§5.1), free-for-all (§5.3) or Capture the Flag (§5.6). In free-for-all `Player.team` means nothing: ask `hostile`. */
+export type Mode = 'classic' | 'ffa' | 'ctf';
+
+/** A flag in Capture the Flag. At home when nobody carries it and dropT is 0. */
+export interface Flag {
+  team: Team;
+  home: Vec3;
+  pos: Vec3;
+  /** Player id, or -1. */
+  carrier: number;
+  /** > 0: lying where it was dropped, seconds until it goes home. */
+  dropT: number;
+}
+
 /** One tick of intent from a human or a bot. Bots use exactly this interface. */
 export interface PlayerInput {
   /** -1..1 strafe (right positive) and forward. */
@@ -108,6 +122,8 @@ export interface Ball {
   dodged: number[];
   /** Environment bounces survived while live (bounce ball). */
   bounces: number;
+  /** Seconds at rest. Modes without rounds send a forgotten ball back to its start. */
+  idleT: number;
   /** Pre-integration positions for the defender-favoured catch/block rewind (newest last). */
   hist: Vec3[];
 }
@@ -133,12 +149,24 @@ export type SimEvent =
   | { t: 'dodge'; player: number; ball: number }
   | { t: 'round_start'; round: number }
   | { t: 'round_end'; winner: Team; score: [number, number] }
-  /** reason: first to RULES.roundsToWin, more round wins when the clock ran out, or the sudden-death knockout (§5.1). */
-  | { t: 'match_end'; winner: Team; reason: 'rounds' | 'time' | 'sudden_death' };
+  /** Free-for-all: respawns are off from here. */
+  | { t: 'last_stand' }
+  /** Capture the Flag. `team` is the flag's own team. flag_return by player -1: it went home by itself. */
+  | { t: 'flag_take' | 'flag_drop' | 'flag_return'; player: number; team: Team }
+  | { t: 'capture'; player: number; score: [number, number] }
+  /**
+   * winner: a Team, or in free-for-all a player id (-1: a draw).
+   * reason: first to RULES.roundsToWin or CTF.capturesToWin, ahead when the clock ran out, the sudden-death
+   * knockout or capture (§5.1, §5.6), or one player left in the last stand (§5.3).
+   */
+  | { t: 'match_end'; winner: number; reason: MatchEndReason };
+
+export type MatchEndReason = 'rounds' | 'time' | 'sudden_death' | 'captures' | 'last_stand';
 
 export type Phase = 'countdown' | 'play' | 'round_end' | 'match_end';
 
 export interface GameState {
+  mode: Mode;
   tick: number;
   time: number;
   rng: Rng;
@@ -148,6 +176,7 @@ export interface GameState {
   phase: Phase;
   phaseT: number;
   round: number;
+  /** Round wins, or captures in Capture the Flag. */
   score: [number, number];
   outCounter: number;
   firstKoThisRound: boolean;
@@ -170,6 +199,10 @@ export interface GameState {
   roundT: number;
   /** Metres from the centerline to each team's back boundary. court.halfLength until overtime shrinks it. */
   backLine: number;
-  /** The clock ran out with round wins tied: the next knockout by either side ends the match. */
+  /** The clock ran out with the score tied: the next knockout (Capture the Flag: the next capture) ends the match. */
   suddenDeath: boolean;
+  /** Free-for-all: the closing stretch with no respawns. */
+  lastStand: boolean;
+  /** Capture the Flag: Blue's flag, then Red's. Empty in other modes. */
+  flags: Flag[];
 }

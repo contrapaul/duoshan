@@ -5,10 +5,10 @@
  */
 import { botInputs, createBrain, type BotBrain, type Difficulty } from '../bots/bot';
 import { ARENAS, CLASSIC_GYM } from '../sim/arena';
-import { createGame, defaultBallTypes, step } from '../sim/game';
-import { DT } from '../sim/tuning';
+import { createGame, defaultBallTypes, modesFor, step } from '../sim/game';
+import { DT, FFA } from '../sim/tuning';
 import type { BallType } from '../sim/tuning';
-import type { GameState, PlayerInput, SimEvent } from '../sim/types';
+import type { GameState, Mode, PlayerInput, SimEvent } from '../sim/types';
 import { GameView, snapPositions, type Snap } from '../render/view';
 import type { Quality } from '../render/scene';
 import { applySnapshot } from '../net/snapshot';
@@ -29,7 +29,7 @@ import { ACTIONS, ACTION_LABELS, DEFAULT_BINDINGS, formatKey, loadBindings, save
 const LOCAL = 0;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-interface Settings { arena: string; teamSize: number; difficulty: Difficulty; quality: Quality; balls: string; slowmo: string; sensitivity: number; fov: number }
+interface Settings { arena: string; mode: Mode; teamSize: number; difficulty: Difficulty; quality: Quality; balls: string; slowmo: string; sensitivity: number; fov: number }
 
 /** Put the last-used settings back into the menu. Only on page load, never on Play. */
 function restoreSettings(): void {
@@ -87,6 +87,7 @@ function readSettings(): Settings {
   const get = (id: string) => ($(id) as HTMLSelectElement | HTMLInputElement);
   return {
     arena: get('opt-arena').value,
+    mode: get('opt-mode').value as Mode,
     teamSize: Number(get('opt-teamSize').value),
     difficulty: get('opt-difficulty').value as Difficulty,
     quality: get('opt-quality').value as Quality,
@@ -128,7 +129,10 @@ async function start(): Promise<void> {
   $('menu').classList.add('hidden');
   $('loading').classList.remove('hidden');
 
-  const state = createGame({ seed: (Date.now() & 0xffffff) | 1, teamSize: s.teamSize, humans: [LOCAL], ballTypes: ballMix(s.balls, s.teamSize * 2), fullSlow: s.slowmo === 'full',
+  // Modes other than Classic need an open arena, so a map from the builder.
+  const mode = playMap && modesFor(playMap).includes(s.mode) ? s.mode : 'classic';
+  const players = mode === 'ffa' ? Math.min(FFA.maxPlayers, s.teamSize * 2) : s.teamSize * 2;
+  const state = createGame({ mode, seed: (Date.now() & 0xffffff) | 1, teamSize: s.teamSize, humans: [LOCAL], ballTypes: ballMix(s.balls, players), fullSlow: s.slowmo === 'full',
     arena: playMap ? toArena(playMap) : ARENAS.find((a) => a.id === s.arena) ?? ARENAS[0]! });
   const brains = new Map<number, BotBrain>();
   for (const p of state.players) if (p.bot) brains.set(p.id, createBrain(p, s.difficulty, state.rng.s + p.id));
@@ -504,7 +508,20 @@ const shareMatch = /^\/r\/([A-HJ-NP-Z2-9]{5})/.exec(location.pathname);
 if (mapId && !playMap) $('online-status').textContent = 'That map was not found in this browser. Save it in the map builder first.';
 if (playMap) {
   $('online-status').textContent = `Playing your map: ${playMap.name}`;
-  void start();
+  const arenaEl = $<HTMLSelectElement>('opt-arena');
+  arenaEl.selectedOptions[0]!.textContent = `Your map: ${playMap.name}`;
+  arenaEl.disabled = true;
+  if (playMap.open) {
+    // More than one mode fits: choose in the menu, then Play.
+    const modeEl = $<HTMLSelectElement>('opt-mode');
+    for (const o of modeEl.options) {
+      if (modesFor(playMap).includes(o.value as Mode)) continue;
+      o.disabled = true;
+      o.textContent += ' (needs a Blue and a Red flag)';
+    }
+    if (modeEl.selectedOptions[0]?.disabled) modeEl.value = 'classic';
+    $('mode-row').classList.remove('hidden');
+  } else void start();
 } else if (shareMatch) {
   $<HTMLInputElement>('join-code').value = shareMatch[1]!;
   history.replaceState(null, '', '/');

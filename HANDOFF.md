@@ -2,6 +2,20 @@
 
 *Status as of 2026-10-21 (Phase 0 and 1 complete; Phase 2 next). Read this first, then `PROJECT_PLAN.md` (the source of truth for design and architecture) and `CLAUDE.md` (coding guidelines).*
 
+## 2026-12-16 (later): Ultimate (free-for-all) and Capture the Flag
+
+- **Asked:** rules for two modes on open arenas, offline practice first. Classic must play exactly as before.
+- **Decided by the owner:** Ultimate is 8:00 of brawl with 6 s respawns, then a 2:00 last stand (+500 to the last one standing). In Capture the Flag the carrier's hands are full, a touch or 15 s returns a dropped flag, and it is first to 3 with your own flag home. Full rules: `PROJECT_PLAN.md` §5.3 and §5.6.
+- **Who is an opponent:** `hostile()` and `harmless()` in `src/sim/game.ts`. In Ultimate `Player.team` means nothing, so new code must ask these, never compare teams.
+- **Mode:** `createGame({ mode })`, default `classic`. `modesFor(arena)` says what a map can play. Numbers are in `FFA`, `CTF`, `RULES` and `SCORE` in `src/sim/tuning.ts`.
+- **Picking a mode:** Play in the builder now opens the menu for an open map. A court still starts at once.
+- **Bots:** every second player on a team goes for the flag, the nearest one returns a dropped flag, and the thief is the first target. They still do not find routes.
+- **Chosen here, easy to change:** 200 points for a capture; an untouched ball goes back to its start after 20 s; a draw when score and knockouts are equal.
+- **Also:** with no bleachers on the map, the camera follows someone still in once you are out. The clock no longer says OVERTIME on open arenas, where nothing shrinks.
+- **Checked:** 240 tests. Full bot matches on 2 arenas, plus one opened up, give identical events and positions before and after (6 matches of 700 s). 48 bot matches of the new modes on 4 layouts all ended. Blue and Red won 204 and 196 of 400 Capture the Flag matches. In a browser: built a map, picked each mode, carried the flag with key and mouse events, saw both end screens.
+- **Not checked:** played by a person at full speed (the browser pane was hidden, so frames were stepped by script); flags on platforms with bots; sounds by ear.
+- **Not built:** online play of these modes. `src/net/snapshot.ts` does not carry `mode`, `flags` or `lastStand`, and rooms always use Classic Gym.
+
 ## 2026-12-16: map builder starts on bare ground; arenas without a centre line
 
 - **Asked:** the builder always loads the existing map; it should load ground to build on. Review dart's builder, which is far more robust. Arenas without centre lines must be possible (free for all, capture the flag).

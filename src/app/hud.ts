@@ -1,5 +1,6 @@
 /** DOM HUD: score, alive counts, stamina, charge, knockout feed, Tab scoreboard, banners, perf. */
-import { BALLS, HANDLING, PLAYER } from '../sim/tuning';
+import { byScore, carriedFlag, flagHome, hostile } from '../sim/game';
+import { BALLS, CTF, FFA, HANDLING, PLAYER } from '../sim/tuning';
 import type { BallType } from '../sim/tuning';
 import type { GameState, Player, SimEvent } from '../sim/types';
 
@@ -45,9 +46,10 @@ export class Hud {
     const name = (id: number) => {
       const p = state.players[id];
       if (!p) return '?';
-      const color = p.team === state.players[this.local]!.team ? 'mate' : 'foe';
+      const color = hostile(state, p, state.players[this.local]!) ? 'foe' : 'mate';
       return `<b class="${color}">${p.id === this.local ? 'You' : p.name}</b>`;
     };
+    const mine = (team: number) => team === state.players[this.local]!.team;
     for (const e of events) {
       // The feed is about knockouts: Thrower [icon] Knocked-out player (§4.9).
       if (e.t === 'ko' && e.cause !== 'catch') {
@@ -81,6 +83,14 @@ export class Hud {
       }
       if (e.t === 'ko' && e.player === this.local) this.hurt = 0.8;
       if (e.t === 'block' && e.broke && e.player === this.local) this.hurt = 0.4;
+      if (e.t === 'last_stand') this.showBanner('LAST STAND! No more respawns', 3);
+      if (e.t === 'flag_take') this.showBanner(e.player === this.local ? 'You have the flag! Get home' : mine(e.team) ? 'They have your flag!' : 'Your team has their flag', 2);
+      if (e.t === 'flag_drop') this.showBanner(mine(e.team) ? 'Your flag was dropped. Touch it!' : 'Their flag was dropped', 2);
+      if (e.t === 'flag_return') this.showBanner(mine(e.team) ? 'Your flag is home' : 'Their flag went home', 2);
+      if (e.t === 'capture') {
+        this.feed.push({ text: `${name(e.player)} <i>CAPTURED THE FLAG</i>`, t: 0 });
+        this.showBanner(mine(state.players[e.player]!.team) ? 'Your team scores!' : 'The other team scores', 3);
+      }
       if (e.t === 'round_start') this.showBanner('DODGE!', 1.2);
       if (e.t === 'round_end') this.showBanner(`${e.winner === state.players[this.local]!.team ? 'Your team' : 'Other team'} wins the round`, 3);
     }
@@ -97,21 +107,31 @@ export class Hud {
     const clock = $('clock');
     const total = Math.max(0, Math.ceil(state.matchClock));
     clock.innerHTML = `<span class="time">${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}</span>`
-      + (state.suddenDeath ? '<small class="sd">SUDDEN DEATH</small>' : state.roundT >= 150 ? '<small>OVERTIME</small>' : '');
+      + (state.suddenDeath ? '<small class="sd">SUDDEN DEATH</small>' : state.lastStand ? '<small class="sd">LAST STAND</small>' : state.roundT >= 150 && !state.arena.open ? '<small>OVERTIME</small>' : '');
     clock.classList.toggle('sd', state.suddenDeath);
-    $('score').innerHTML = `<span class="mate">YOUR TEAM ${state.score[myTeam]}</span> - <span class="foe">${state.score[1 - myTeam]} OPPONENTS</span><small>Round ${state.round} · first to 4</small>`;
-    const dots = (team: 0 | 1) => state.players.filter((p) => p.team === team)
-      .map((p) => `<span class="dot ${p.life === 'out' && p.reviveT <= 0 ? 'out' : ''}"></span>`).join('');
-    $('alive').innerHTML = `<div class="mate">${dots(myTeam)}</div><div class="foe">${dots((1 - myTeam) as 0 | 1)}</div>`;
+    const ffa = state.mode === 'ffa';
+    if (ffa) {
+      const order = [...state.players].sort(byScore);
+      const best = order.find((p) => p !== me)!;
+      const toGo = Math.max(0, Math.ceil(state.matchClock - FFA.lastStand));
+      const left = state.players.filter((p) => p.life !== 'out' || p.reviveT > 0).length;
+      $('score').innerHTML = `<span class="mate">YOU ${me.score}</span> - <span class="foe">${best.score} ${best.name.toUpperCase()}</span><small>#${order.indexOf(me) + 1} of ${order.length} · ${
+        state.lastStand ? `${left} left` : `last stand in ${Math.floor(toGo / 60)}:${String(toGo % 60).padStart(2, '0')}`}</small>`;
+    } else $('score').innerHTML = `<span class="mate">YOUR TEAM ${state.score[myTeam]}</span> - <span class="foe">${state.score[1 - myTeam]} OPPONENTS</span><small>${state.mode === 'ctf' ? `Captures · first to ${CTF.capturesToWin}` : `Round ${state.round} · first to 4`}</small>`;
+    const dots = (who: (p: Player) => boolean) => state.players.filter(who)
+      .map((p) => `<span class="dot ${p.life === 'out' && (p.reviveT <= 0 || state.mode !== 'classic') ? 'out' : ''}"></span>`).join('');
+    $('alive').innerHTML = `<div class="mate">${dots((p) => !hostile(state, p, me) || p === me)}</div><div class="foe">${dots((p) => hostile(state, p, me))}</div>`;
 
     // Banner: countdown, or "you're out".
     this.banner.t -= dt;
     let banner = this.banner.t > 0 ? this.banner.text : '';
     if (state.phase === 'countdown') banner = `${Math.ceil(state.phaseT)}`;
     else if (me.life === 'out' && state.phase === 'play') {
-      const queue = state.players.filter((q) => q.team === myTeam && q.life === 'out' && q.reviveT <= 0).sort((a, b) => a.outOrder - b.outOrder);
-      const pos = queue.indexOf(me) + 1;
-      banner = me.reviveT > 0 ? 'Coming back in…' : `You're out · #${pos} in line`;
+      if (state.mode === 'classic') {
+        const queue = state.players.filter((q) => q.team === myTeam && q.life === 'out' && q.reviveT <= 0).sort((a, b) => a.outOrder - b.outOrder);
+        const pos = queue.indexOf(me) + 1;
+        banner = me.reviveT > 0 ? 'Coming back in…' : `You're out · #${pos} in line`;
+      } else banner = me.reviveT > 0 ? `Back in ${Math.ceil(me.reviveT)}` : `You're out · highest score still wins`;
     }
     const b = $('banner');
     b.textContent = banner;
@@ -165,8 +185,18 @@ export class Hud {
     // Slow motion and target status.
     const slow = state.fullSlow ? 'FULL SLOW MOTION' : state.slowT > 0 ? `SLOW-MO ${state.slowT.toFixed(1)}s` : '';
     const target = state.target ? `🎯 TARGET above the ${state.arena.open ? 'middle' : 'centerline'} · ${Math.ceil(state.target.t)}s · +100 Dodgecoins` : '';
-    $('status').textContent = [slow, target].filter(Boolean).join('  ·  ');
+    $('status').textContent = [this.flagStatus(state, me), slow, target].filter(Boolean).join('  ·  ');
     $('coins').textContent = me.coins ? `${me.coins} Dodgecoins` : '';
+  }
+
+  /** Capture the Flag: where both flags are. */
+  private flagStatus(state: GameState, me: Player): string {
+    if (state.mode !== 'ctf') return '';
+    const own = state.flags[me.team]!;
+    const enemy = state.flags[1 - me.team]!;
+    const where = (f: typeof own) => flagHome(f) ? 'home' : f.carrier >= 0 ? `with ${f.carrier === me.id ? 'you' : state.players[f.carrier]!.name}` : `dropped, home in ${Math.ceil(f.dropT)}`;
+    const blocked = carriedFlag(state, me) && !flagHome(own) && !state.suddenDeath ? '  ·  Get your own flag back to score' : '';
+    return `⚑ Your flag: ${where(own)}  ·  Their flag: ${where(enemy)}${blocked}`;
   }
 
   /** Hold Tab: every player, their status and scores (§4.9). */
@@ -179,19 +209,21 @@ export class Hud {
       if (p.life === 'tripped') return 'Tripped';
       if (p.life !== 'out') return 'In';
       if (p.reviveT > 0) return 'Returning';
+      if (state.mode !== 'classic') return 'Out';
       const queue = state.players.filter((q) => q.team === p.team && q.life === 'out' && q.reviveT <= 0).sort((a, b) => a.outOrder - b.outOrder);
       return `Out · #${queue.indexOf(p) + 1}`;
     };
+    const ffa = state.mode === 'ffa';
     const team = (t: 0 | 1) => {
-      const rows = state.players.filter((p) => p.team === t).sort((a, b) => b.score - a.score).map((p) => `
+      const rows = state.players.filter((p) => ffa || p.team === t).sort(byScore).map((p) => `
         <tr class="${p.life === 'out' ? 'dim' : ''} ${p.id === this.local ? 'me' : ''}">
           <td class="name">${p.id === this.local ? 'You' : p.name}${p.bot ? ' <small>[BOT]</small>' : ''}</td>
           <td>${status(p)}</td><td>${p.kos}</td><td>${p.catches}</td><td>${p.blocks}</td><td><b>${p.score}</b></td><td>${p.coins}</td>
         </tr>`).join('');
       const cls = t === me.team ? 'mate' : 'foe';
-      return `<div class="team"><h3 class="${cls}">${t === me.team ? 'YOUR TEAM' : 'OPPONENTS'} · ${state.score[t]}</h3>
+      return `<div class="team"><h3 class="${cls}">${ffa ? 'EVERYONE FOR THEMSELVES' : `${t === me.team ? 'YOUR TEAM' : 'OPPONENTS'} · ${state.score[t]}`}</h3>
         <table><tr><th>Player</th><th>Status</th><th>KOs</th><th>Catches</th><th>Blocks</th><th>Score</th><th>Coins</th></tr>${rows}</table></div>`;
     };
-    el.innerHTML = `<div class="sb-head">Round ${state.round} · first to 4</div><div class="sb-teams">${team(me.team)}${team((1 - me.team) as 0 | 1)}</div>`;
+    el.innerHTML = `<div class="sb-head">${ffa ? 'Highest score wins' : state.mode === 'ctf' ? `Captures · first to ${CTF.capturesToWin}` : `Round ${state.round} · first to 4`}</div><div class="sb-teams">${team(me.team)}${ffa ? '' : team((1 - me.team) as 0 | 1)}</div>`;
   }
 }
